@@ -15,13 +15,18 @@ jobs:
   precos:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
     steps:
-      - uses: actions/checkout@v4
+      - if: env.FIREBASE_SERVICE_ACCOUNT == ''
+        run: echo "::warning::Falta cadastrar o segredo FIREBASE_SERVICE_ACCOUNT. Nada foi atualizado."
+      - if: env.FIREBASE_SERVICE_ACCOUNT != ''
+        uses: actions/checkout@v4
         with:
           repository: marcelom1/comprasapeapp
-      - uses: actions/setup-node@v4
+      - if: env.FIREBASE_SERVICE_ACCOUNT != ''
+        uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node robo/robo.mjs
-        env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - if: env.FIREBASE_SERVICE_ACCOUNT != ''
+        run: node robo/robo.mjs
