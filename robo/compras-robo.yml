@@ -1,0 +1,27 @@
+# Vai no repositório PRIVADO compras-robo, em .github/workflows/semanal.yml
+# (em repositório público o GitHub desliga o agendamento depois de 60 dias sem atividade).
+# Precisa de um segredo no compras-robo: FIREBASE_SERVICE_ACCOUNT
+name: Atualizar preços
+
+on:
+  schedule:
+    - cron: '23 9 * * 1'   # segunda-feira, 6h23 de Brasília
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  precos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: marcelom1/comprasapeapp
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node robo/robo.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}

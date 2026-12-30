@@ -1,0 +1,57 @@
+// Teste das telas no navegador (precisa do Playwright): node testes/telas.mjs
+// Login, banco, Gemini e lojas são simulados; nenhum dado real é usado.
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname } from 'node:path';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(process.env.PW || import.meta.url)('playwright');
+const raiz = new URL('..', import.meta.url).pathname, tipos = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+const srv = createServer(async (q, r) => { let p = new URL(q.url, 'http://x').pathname; if (p === '/') p = '/index.html'; if (p === '/vendor/firebase.js') p = '/testes/firebase-falso.js'; try { const b = await readFile(raiz + p); r.writeHead(200, { 'Content-Type': tipos[extname(p)] || 'application/octet-stream' }); r.end(b); } catch { r.writeHead(404); r.end(); } }).listen(0);
+const url = `http://localhost:${srv.address().port}/`, nav = await chromium.launch(), pg = await (await nav.newContext({ viewport: { width: 390, height: 844 }, locale: 'pt-BR' })).newPage(), erros = [];
+pg.on('pageerror', e => erros.push(e.message)); pg.on('console', m => m.type() === 'error' && !/404|Failed to load/.test(m.text()) && erros.push(m.text()));
+await pg.addInitScript(() => {
+  const resp = p => { const u = new URL(p.url), j = o => JSON.stringify(o), q = u.searchParams.get('q');
+    if (u.pathname === '/oauth/token') return [200, j({ access_token: 't', expires_in: 999 })];
+    if (u.pathname === '/products/search') return [200, j({ results: [{ id: 'MLB1', name: q + ' modelo A' }, { id: 'MLB2', name: q + ' modelo B' }] })];
+    if (/items$/.test(u.pathname)) return [200, j({ results: [{ price: u.pathname.includes('MLB1') ? window.__preco || 500 : 650.5, condition: 'new', currency_id: 'BRL' }] })];
+    return [404, '{}']; };
+  window.Android = { version: () => '1.0.1', ready() {}, googleSignIn() { setTimeout(() => onGoogleToken('tok'), 5); }, http(id, s) { const p = JSON.parse(s); (window.__http ||= []).push(p.url); setTimeout(() => onHttp(id, ...resp(p)), 5); } };
+});
+await pg.route('https://generativelanguage.googleapis.com/**', async r => {
+  const t = r.request().postData() || '', foto = t.includes('inline_data');
+  if (foto) (globalThis.fotos ||= []).push(JSON.parse(t));
+  const v = foto ? [{ nome: 'Espelho <b>redondo</b>', termo: 'espelho redondo preto', descricao: 'Moldura preta', quantidade: 1, comodo: 'inexistente', tipo: 'decoracao', caixa: [100, 100, 500, 500] }, { nome: 'Gabinete', termo: 'gabinete banheiro madeira', descricao: 'Duas gavetas', quantidade: 2, comodo: 'banheiro', tipo: 'xx', caixa: 'ruim' }]
+    : t.includes('escreveu o que quer comprar') ? { nome: 'Geladeira inox', termo: 'geladeira inox', comodo: 'cozinha', tipo: 'eletro', alvo: 4000, quantidade: 1 } : t.includes('servem') ? { servem: [0, 1] } : { ok: true };
+  await r.fulfill({ json: { candidates: [{ content: { parts: [{ text: '```json\n' + JSON.stringify(v) + '\n```' }] } }] } });
+});
+await pg.route('https://api.github.com/**', r => r.fulfill({ status: 404, json: {} }));
+const doc = (c, id) => pg.evaluate(([c, id]) => id ? globalThis.__docs[c]?.[id] : globalThis.__docs[c] || {}, [c, id]), ate = (f, m) => pg.waitForFunction(f, null, { timeout: 8000 }).catch(() => { throw new Error('não aconteceu: ' + m); });
+
+await pg.goto(url); await pg.click('[data-a=entrar]'); await pg.waitForSelector('.planta');
+// chaves
+await pg.click('#nav [data-t=ajustes]'); await pg.fill('[name=gemini]', 'AIza-chave-de-teste-1234567890'); await pg.click('#fIA .pri'); await ate(() => localStorage.getItem('compras-gemini'), 'salvar a chave');
+assert.equal((await doc('config', 'chaves')).gemini, null, 'sem marcar a opção, a chave da IA não vai para o banco');
+await pg.fill('[name=mlId]', '123'); await pg.fill('[name=mlSegredo]', 'segredo'); await pg.click('#fLojas .pri'); await ate(() => /Mercado Livre: funcionando/.test(document.querySelector('#rLojas')?.textContent), 'testar a loja');
+// cadastro com IA e busca automática
+await pg.click('#nav .mais'); await pg.fill('[name=livre]', 'geladeira inox até R$ 4.000'); await pg.click('[data-a=entender]'); await ate(() => document.querySelector('[name=nome]').value === 'Geladeira inox', 'preencher com a IA');
+assert.equal(await pg.inputValue('[name=alvo]'), '4000'); await pg.click('#fi > .pri');
+await ate(() => Object.values(globalThis.__docs.itens || {}).some(i => i.melhor?.preco === 500), 'buscar o preço');
+let [id, it] = Object.entries(await doc('itens'))[0]; assert.equal(it.comodo, 'cozinha'); assert.equal((await doc('ofertas', id)).lista.length, 2);
+// nova busca mais barata, acompanhar oferta e comprar
+await pg.evaluate(() => window.__preco = 440); await pg.click('[data-a=buscar]'); await ate(() => Object.values(globalThis.__docs.itens)[0].melhor.preco === 440, 'atualizar o preço');
+await pg.locator('[data-a=escolher]').nth(1).click(); await ate(() => Object.values(globalThis.__docs.itens)[0].escolhida?.id === 'MLB2', 'acompanhar a oferta');
+assert.match(await pg.textContent('.melhor'), /650,50/);
+await pg.click('[data-a=comprei]'); await pg.fill('#perg [name=v]', '1.234,56'); await pg.click('#pOk'); await ate(() => Object.values(globalThis.__docs.itens)[0].pago === 1234.56, 'marcar como comprado');
+await pg.click('[data-a=fechar]');
+// foto: separa, busca parecidos e só entra na lista o que for aprovado
+await pg.click('#nav [data-t=fotos]'); const [esc] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('[data-a=foto]:not([data-c])')]); await esc.setFiles(raiz + 'icon-512.png');
+await pg.click('#pOk'); await pg.waitForSelector('.sug'); assert.equal(await pg.locator('.sug').count(), 2); assert.equal(await pg.locator('.marca').count(), 1); assert.equal(await pg.locator('.sug h3 b').count(), 0, 'o texto da IA não vira HTML');
+await ate(() => Object.values(globalThis.__docs.sugestoes).every(s => s.ofertas?.length), 'buscar parecidos'); assert.equal(Object.keys(await doc('itens')).length, 1, 'nada entra na lista sozinho');
+assert.ok(globalThis.fotos[0].contents[0].parts[0].inline_data.data.length > 1000);
+await pg.locator('[data-a=aprovar]').first().click(); await ate(() => Object.keys(globalThis.__docs.itens).length === 2 && Object.keys(globalThis.__docs.sugestoes).length === 1, 'aprovar');
+await pg.click('[data-a=verSug]'); await pg.locator('[data-a=aprovarCom]').first().click(); await ate(() => Object.keys(globalThis.__docs.itens).length === 3, 'aprovar com oferta'); assert.ok(Object.values(await doc('itens')).some(i => i.escolhida));
+// voltar do Android, apagar item e sair
+assert.equal(await pg.evaluate(() => onAndroidBack()), true); await pg.click('#nav [data-t=lista]'); await pg.click('#lst .item'); await pg.click('[data-a=editar]'); await pg.click('[data-a=apagarItem]'); await pg.click('#pOk'); await ate(() => Object.keys(globalThis.__docs.itens).length === 2, 'apagar');
+await pg.click('#nav [data-t=ajustes]'); await pg.click('[data-a=sair]'); await pg.waitForSelector('#login:not([hidden])');
+assert.deepEqual(erros, []); console.log('Telas: tudo certo'); await nav.close(); srv.close();

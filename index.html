@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Compras do Apê</title>
+<meta name="theme-color" content="#f3f6f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d2229" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Compras do Apê">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="topo"><div class="larg"><h1>Compras do Apê</h1><span id="situacao" role="status"></span></div></header>
+
+<section id="login" class="login" hidden>
+  <div class="login-planta" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <h2>A lista do apartamento, com o preço de cada coisa</h2>
+  <p>Cadastre por cômodo, tire foto do que gostou e acompanhe os preços toda semana.</p>
+  <p id="loginMsg" class="erro" role="alert"></p>
+  <button class="pri" data-a="entrar">Entrar com Google</button>
+  <button class="limpo" data-a="demo">Ver com dados de exemplo</button>
+</section>
+
+<main id="app" class="larg" hidden>
+  <section id="t-inicio" class="tela"></section>
+  <section id="t-lista" class="tela" hidden></section>
+  <section id="t-fotos" class="tela" hidden></section>
+  <section id="t-ajustes" class="tela" hidden></section>
+</main>
+
+<nav id="nav" class="nav" aria-label="Telas" hidden>
+  <button data-a="ir" data-t="inicio"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 12h7M13 4v6M13 14v6"/></svg>Planta</button>
+  <button data-a="ir" data-t="lista"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"/></svg>Lista</button>
+  <button class="mais" data-a="novo" aria-label="Adicionar item"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button data-a="ir" data-t="fotos"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Fotos<b id="nSug" hidden></b></button>
+  <button data-a="ir" data-t="ajustes"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Ajustes</button>
+</nav>
+
+<dialog id="folha" class="folha"></dialog>
+<dialog id="perg" class="perg"><form method="dialog"><h2 id="pT"></h2><div id="pC"></div><div class="linha fim"><button value="nao" class="limpo">Cancelar</button><button value="sim" class="pri" id="pOk"></button></div></form></dialog>
+<div id="aviso" class="aviso" role="status" aria-live="polite" hidden></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

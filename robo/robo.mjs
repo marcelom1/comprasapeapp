@@ -1,0 +1,85 @@
+// Robô semanal: passa por todos os itens ainda não comprados, busca os preços nas lojas, grava o histórico e avisa das quedas.
+// Roda no GitHub Actions (repositório privado compras-robo) com um único segredo: FIREBASE_SERVICE_ACCOUNT.
+// As chaves das lojas ele lê do banco (config/chaves), onde o app as salvou. Sem dependências: só o Node.
+// Os registros do GitHub não mostram nomes de itens, preços nem chaves.
+import { createSign } from 'node:crypto';
+import { buscarOfertas, consolidar, fontesProntas, FONTES } from '../js/precos.js';
+import { conferirOfertas } from '../js/ia.js';
+
+const MAX_GOOGLE = 110;      // buscas do Google Shopping por passada: cabe no plano grátis passando a cada 15 dias
+const pausa = ms => new Promise(r => setTimeout(r, ms));
+
+// ---------------- Firestore pela API REST ----------------
+export const paraFs = v => v === null || v === undefined ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v }
+  : typeof v === 'number' ? (Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v }) : typeof v === 'string' ? { stringValue: v }
+    : Array.isArray(v) ? { arrayValue: { values: v.map(paraFs) } } : { mapValue: { fields: camposFs(v) } };
+const camposFs = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => [k, paraFs(v)]));
+export const deFs = v => 'nullValue' in v ? null : 'booleanValue' in v ? v.booleanValue : 'integerValue' in v ? Number(v.integerValue) : 'doubleValue' in v ? Number(v.doubleValue)
+  : 'arrayValue' in v ? (v.arrayValue.values || []).map(deFs) : 'mapValue' in v ? objFs(v.mapValue.fields) : v.stringValue ?? v.timestampValue ?? null;
+const objFs = f => Object.fromEntries(Object.entries(f || {}).map(([k, v]) => [k, deFs(v)]));
+
+export async function abrirBanco(conta, rede = fetch) {
+  const b64 = o => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)).toString('base64url'), agora = Math.floor(Date.now() / 1000);
+  const corpo = b64({ alg: 'RS256', typ: 'JWT' }) + '.' + b64({ iss: conta.client_email, scope: 'https://www.googleapis.com/auth/datastore', aud: 'https://oauth2.googleapis.com/token', iat: agora, exp: agora + 3600 });
+  const jwt = corpo + '.' + createSign('RSA-SHA256').update(corpo).sign(conta.private_key).toString('base64url');
+  const t = await (await rede('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: jwt }).toString() })).json();
+  if (!t.access_token) throw new Error('O Firebase não aceitou a conta de serviço (segredo FIREBASE_SERVICE_ACCOUNT).');
+  const base = `projects/${conta.project_id}/databases/(default)/documents`, url = 'https://firestore.googleapis.com/v1/' + base, h = { Authorization: 'Bearer ' + t.access_token, 'Content-Type': 'application/json' };
+  const pedir = async (u, o) => { const r = await rede(u, { headers: h, ...o }); if (r.status === 404) return null; if (!r.ok) throw new Error('Firestore respondeu ' + r.status); return r.json(); };
+  return {
+    async listar(col) { const l = []; let p = ''; do { const j = await pedir(`${url}/${col}?pageSize=200${p && '&pageToken=' + encodeURIComponent(p)}`); for (const d of j?.documents || []) l.push({ ...objFs(d.fields), id: d.name.split('/').pop() }); p = j?.nextPageToken || ''; } while (p); return l; },
+    async ler(col, id) { const d = await pedir(`${url}/${col}/${encodeURIComponent(id)}`); return d ? { ...objFs(d.fields), id } : null; },
+    /** gravacoes: [{col, id, dados, campos?, existente?}]; campos = só estes caminhos (junta com o resto do documento) */
+    async gravar(gravacoes) {
+      if (!gravacoes.length) return;
+      const r = await rede(`${url}:commit`, { method: 'POST', headers: h, body: JSON.stringify({ writes: gravacoes.map(g => ({ update: { name: `${base}/${g.col}/${g.id}`, fields: camposFs(g.dados) }, ...(g.campos ? { updateMask: { fieldPaths: g.campos } } : {}), ...(g.existente ? { currentDocument: { exists: true } } : {}) })) }) });
+      if (!r.ok) throw new Error('Firestore não gravou: ' + r.status);
+    },
+  };
+}
+
+// ---------------- a passada ----------------
+const http = async ({ url, method = 'GET', headers = {}, body = null }) => { const r = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(30000) }); return { status: r.status, texto: await r.text() }; };
+export const semanaPar = d => Math.floor((Date.parse(d + 'T12:00:00Z') / 864e5 + 3) / 7) % 2 === 0;
+
+export async function passar(banco, { hoje, espera = 1200, rede = http, conferir = conferirOfertas, log = console.log }) {
+  const chaves = await banco.ler('config', 'chaves') || {}, prontas = fontesProntas(chaves);
+  const fim = async r => { await banco.gravar([{ col: 'config', id: 'robo', dados: { ultima: new Date().toISOString(), itens: 0, quedas: 0, erro: null, ...r } }]); return r; };
+  if (!prontas.length) { log('Nenhuma loja cadastrada.'); return fim({ erro: 'Faltam as chaves das lojas em Ajustes.' }); }
+  const itens = (await banco.listar('itens')).filter(i => i.status !== 'comprado').sort((a, b) => (a.prioridade || 2) - (b.prioridade || 2));
+  const comGoogle = prontas.includes('google') && (semanaPar(hoje) || prontas.length === 1);
+  let feitos = 0, quedas = 0, google = 0, semResposta = 0; const erros = {};
+  for (const [n, item] of itens.entries()) {
+    const fontes = prontas.filter(f => f !== 'google' || (comGoogle && google < MAX_GOOGLE));
+    if (fontes.includes('google')) google++;
+    try {
+      const res = await buscarOfertas(item, chaves, { http: rede, fontes });
+      Object.assign(erros, res.erros);
+      if (chaves.gemini && res.ofertas.length) res.ofertas = await conferir(chaves.gemini, item, res.ofertas).catch(() => res.ofertas);
+      const g = consolidar(item, await banco.ler('ofertas', item.id), res, hoje);
+      if (!g.item) semResposta++;
+      else {
+        // "existente": se a pessoa apagou o item no meio da passada, não ressuscita
+        await banco.gravar([
+          { col: 'itens', id: item.id, dados: g.item, campos: Object.keys(g.item), existente: true },
+          { col: 'ofertas', id: item.id, dados: g.oferta },
+          ...(g.ponto ? [{ col: 'historico', id: item.id, dados: { pontos: { [hoje]: g.ponto } }, campos: [`pontos.\`${hoje}\``] }] : []),
+          ...(g.aviso ? [{ col: 'avisos', id: item.id, dados: g.aviso }] : []),
+        ]);
+        feitos++; if (g.aviso) quedas++;
+      }
+    } catch (e) { semResposta++; log(`Item ${n + 1}: ${e.message}`); }
+    await pausa(espera);
+  }
+  const lista = Object.entries(erros).map(([f, m]) => `${FONTES[f]} ${m}`);
+  log(`${feitos} de ${itens.length} itens atualizados, ${quedas} quedas de preço, ${semResposta} sem resposta. ${lista.join('. ')}`);
+  return fim({ itens: feitos, quedas, erro: lista.length ? lista.join('. ') + '.' : null });
+}
+
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {
+  const s = process.env.FIREBASE_SERVICE_ACCOUNT;
+  if (!s) { console.log('::error::Cadastre o segredo FIREBASE_SERVICE_ACCOUNT neste repositório (veja o README do comprasapeapp).'); process.exit(1); }
+  const hoje = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  const r = await passar(await abrirBanco(JSON.parse(s)), { hoje });
+  if (r.erro && !r.itens) process.exitCode = 1;
+}

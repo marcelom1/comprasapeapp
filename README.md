@@ -1,0 +1,46 @@
+# Compras do Apê
+
+Lista de compras de móveis, eletrodomésticos e tudo mais do apartamento, com preços de lojas brasileiras.
+Mesmo esquema dos apps Academia, Finanças e Ordens de Serviço: telas no **GitHub Pages**, dados no **Firebase (Firestore)** com login Google
+e um **app Android** que se atualiza sozinho.
+
+## O que faz
+
+- **Planta**: cada cômodo acende conforme os itens são comprados, com o que falta gastar e o orçamento de cada um.
+- **Lista** por cômodo ou por tipo, com foto, preço máximo, prioridade e quantidade.
+- **Cadastro por foto**: a IA separa os itens de um ambiente e busca parecidos. Eles ficam em **Fotos**, fora da lista, até você aprovar.
+- **Busca de preços** no Mercado Livre, na Shopee e em outras lojas brasileiras, com conferência da IA para tirar peças e acessórios.
+- **Atualização semanal** automática, com histórico e aviso de queda de preço dentro do app.
+- Abre sem internet e tem uma demonstração com dados inventados (`?demo`).
+
+## De onde vêm os preços
+
+| Fonte | Como | Limite |
+|---|---|---|
+| Mercado Livre | API oficial de catálogo | não mostra anúncios fora do catálogo |
+| Shopee | API oficial de afiliados | depende da aprovação do cadastro de afiliado |
+| Outras lojas | Google Shopping do Brasil, pela SerpApi | plano grátis de 250 buscas por mês; o robô usa a cada 15 dias |
+
+A IA (Gemini) nunca informa preço: só lê fotos, entende pedidos e confere títulos. Frete, cupom e Pix podem mudar o valor na loja.
+
+## Dados e chaves
+
+- Projeto Firebase `compras-dados`. Só as contas listadas nas **regras do Firestore** leem e gravam. Os valores de `js/config.js` não são secretos.
+- Chave do **Gemini**: fica no aparelho; só vai para o banco se a opção do robô for marcada em Ajustes.
+- Chaves das **lojas**: ficam em `config/chaves`, no Firestore, para o celular e o robô usarem as mesmas. Não entram no backup nem neste repositório.
+- Fotos vão comprimidas para o Firestore (cada documento aceita até 1 MiB), então não precisa do plano pago.
+
+## O que falta configurar (uma vez)
+
+1. **Settings → General → Change visibility → Public**, e **Settings → Pages → Deploy from a branch → main / (root)**.
+2. **Settings → Secrets and variables → Actions**: `ANDROID_KEYSTORE_B64` e `ANDROID_KEYSTORE_PASSWORD`. Depois, em **Actions → Gerar APK Android → Run workflow**.
+3. Repositório **privado** `compras-robo` com o arquivo `robo/compras-robo.yml` em `.github/workflows/semanal.yml` e o segredo `FIREBASE_SERVICE_ACCOUNT`
+   (Firebase → Configurações do projeto → Contas de serviço → Gerar nova chave privada; cole o conteúdo do arquivo).
+4. No app, em **Ajustes**: chave do Gemini e das lojas.
+
+## Testes
+
+```
+npm test                 # busca de preços, histórico e robô (sem internet)
+node testes/telas.mjs    # telas no navegador, precisa do Playwright; tudo simulado
+```

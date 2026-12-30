@@ -1,0 +1,418 @@
+import * as S from './store.js';
+import * as P from './precos.js';
+import * as IA from './ia.js';
+import { COMODOS, TIPOS, REPO } from './config.js';
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const reais = (v, cent) => v == null ? '' : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: cent ? 2 : 0, maximumFractionDigits: cent ? 2 : 0 });
+const preco = v => reais(v, v % 1 !== 0 && v < 1000);
+const hoje = () => new Date().toLocaleDateString('sv-SE');
+const dataBR = d => d ? d.slice(8, 10) + '/' + d.slice(5, 7) : '';
+const diasDesde = d => Math.round((Date.parse(hoje() + 'T12:00') - Date.parse(d + 'T12:00')) / 864e5);
+const local = { ler: k => { try { return localStorage.getItem('compras-' + k) || ''; } catch { return ''; } }, por: (k, v) => { try { v ? localStorage.setItem('compras-' + k, v) : localStorage.removeItem('compras-' + k); } catch { } } };
+const linkBom = u => /^https:\/\//.test(u || '') ? u : null;
+const imgBoa = u => /^(https:\/\/|data:image\/(jpeg|png|webp);base64,)/.test(u || '') ? u : null;
+
+let tela = 'inicio', filtro = { por: 'comodo', valor: '', status: 'falta', busca: '' }, folha = null, ocupado = false;
+
+const comodos = () => S.dados.config.geral?.comodos?.length ? S.dados.config.geral.comodos : COMODOS;
+const tipos = () => S.dados.config.geral?.tipos?.length ? S.dados.config.geral.tipos : TIPOS;
+const itens = () => Object.values(S.dados.itens).sort((a, b) => (a.prioridade || 2) - (b.prioridade || 2) || String(a.nome).localeCompare(b.nome));
+const chaves = () => S.dados.config.chaves || {};
+const chaveIA = () => local.ler('gemini');
+const comprado = i => i.status === 'comprado';
+const unitario = i => i.escolhida?.preco ?? i.melhor?.preco ?? i.alvo ?? null;
+const nomeDe = (l, id) => l.find(x => x.id === id)?.nome || 'Sem lugar';
+
+// ================= avisos e perguntas =================
+function avisar(t) { const e = $('#aviso'); e.textContent = t; e.hidden = false; clearTimeout(avisar.t); avisar.t = setTimeout(() => e.hidden = true, 4500); }
+function perguntar(titulo, corpo, ok) {
+  return new Promise(res => {
+    const d = $('#perg'); $('#pT').textContent = titulo; $('#pC').innerHTML = corpo; $('#pOk').textContent = ok; d.returnValue = '';
+    d.onclose = () => res(d.returnValue === 'sim' ? Object.fromEntries(new FormData(d.querySelector('form'))) : null); d.showModal();
+  });
+}
+async function comEspera(botao, texto, fn) {
+  const antes = botao?.textContent; if (botao) { botao.disabled = true; botao.textContent = texto; }
+  try { return await fn(t => { if (botao?.isConnected) botao.textContent = t; }); }
+  catch (e) { console.error(e); avisar(e.message || 'Não deu certo. Tente de novo.'); }
+  finally { if (botao?.isConnected) { botao.disabled = false; botao.textContent = antes; } }
+}
+
+// ================= rede (a parte nativa busca nas lojas; o navegador comum é barrado por elas) =================
+const pedidos = new Map();
+window.onHttp = (id, status, texto) => { const p = pedidos.get(id); pedidos.delete(id); p?.(status ? { status, texto } : null); };
+async function http({ url, method = 'GET', headers = {}, body = null }) {
+  if (window.Android?.http) {
+    const id = S.novoId();
+    const r = await new Promise(ok => { pedidos.set(id, ok); setTimeout(() => window.onHttp(id, 0, ''), 40000); Android.http(id, JSON.stringify({ url, method, headers, body })); });
+    if (!r) throw new Error('sem resposta'); return r;
+  }
+  const r = await fetch(url, { method, headers, body }); return { status: r.status, texto: await r.text() };
+}
+
+// ================= busca de preços =================
+/** Agentes de busca e de validação: acha nas lojas, tira o que não serve e confere com a IA. */
+async function procurar(item, fontes) {
+  if (S.demo) { await new Promise(r => setTimeout(r, 500)); throw new Error('Na demonstração os preços são inventados. Entre com sua conta para buscar de verdade.'); }
+  if (!P.temChaves(chaves())) throw new Error('Cadastre as chaves das lojas em Ajustes para buscar preços.');
+  const r = await P.buscarOfertas(item, chaves(), { http, fontes });
+  if (!r.ok.length) throw new Error('Nenhuma loja respondeu. ' + Object.entries(r.erros).map(([f, m]) => `${P.FONTES[f]} ${m}`).join('. ') + '.');
+  if (chaveIA()) r.ofertas = await IA.conferirOfertas(chaveIA(), item, r.ofertas).catch(() => r.ofertas);
+  return r;
+}
+async function atualizarItem(id) {
+  const item = S.dados.itens[id], res = await procurar(item), antes = await S.ler('ofertas', id);
+  const g = P.consolidar(item, antes, res, hoje());
+  S.salvar('ofertas', id, g.oferta, true);
+  if (g.item) S.salvar('itens', id, g.item);
+  if (g.ponto) S.salvar('historico', id, { pontos: { [hoje()]: g.ponto } });
+  return { ...res, achou: g.oferta.lista.length };
+}
+async function atualizarTodos(botao) {
+  const l = itens().filter(i => !comprado(i)); let n = 0, falhas = 0;
+  await comEspera(botao, 'Buscando', async mostra => {
+    for (const i of l) { mostra(`${++n} de ${l.length}`); try { await atualizarItem(i.id); } catch (e) { if (++falhas === 3 && falhas === n) throw e; } }
+    avisar(falhas ? `Atualizado, mas ${falhas} ${falhas === 1 ? 'item ficou' : 'itens ficaram'} sem resposta.` : 'Preços atualizados.');
+  });
+}
+
+// ================= imagens =================
+const abrirImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('Não consegui abrir esta imagem.')); i.src = src; });
+function reduzir(img, lado, q, corte) {
+  const [x, y, w, h] = corte || [0, 0, img.naturalWidth, img.naturalHeight], k = Math.min(1, lado / Math.max(w, h)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, x, y, w, h, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', q);
+}
+/** Cada documento do Firestore aceita até 1 MiB: diminui até caber com folga. */
+function grande(img) { for (const [l, q] of [[1400, .8], [1200, .72], [1000, .65], [800, .6]]) { const d = reduzir(img, l, q); if (d.length < 700000) return d; } return reduzir(img, 600, .5); }
+const quadrado = img => { const w = img.naturalWidth, h = img.naturalHeight, l = Math.min(w, h); return reduzir(img, 160, .7, [(w - l) / 2, (h - l) / 2, l, l]); };
+function escolherFoto(camera) {
+  return new Promise(ok => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; if (camera) i.setAttribute('capture', 'environment');
+    i.onchange = async () => { const f = i.files[0]; if (!f) return ok(null); const u = URL.createObjectURL(f); try { ok(await abrirImg(u)); } catch (e) { avisar(e.message); ok(null); } finally { setTimeout(() => URL.revokeObjectURL(u), 2000); } };
+    i.oncancel = () => ok(null); i.click();
+  });
+}
+
+// ================= telas =================
+function desenhar() {
+  $('#login').hidden = true; $('#app').hidden = $('#nav').hidden = false;
+  $('#situacao').textContent = S.situacao();
+  for (const t of ['inicio', 'lista', 'fotos', 'ajustes']) $('#t-' + t).hidden = t !== tela;
+  document.querySelectorAll('#nav [data-t]').forEach(b => b.dataset.t === tela ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  const n = Object.values(S.dados.sugestoes).length; $('#nSug').hidden = !n; $('#nSug').textContent = n;
+  // não redesenha por cima de quem está digitando
+  if (tela === 'ajustes' && $('#t-ajustes').contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+  ({ inicio: telaInicio, lista: telaLista, fotos: telaFotos, ajustes: telaAjustes })[tela]();
+  if (folha?.redesenha) folha.redesenha();
+}
+function ir(t) { tela = t; desenhar(); scrollTo(0, 0); }
+
+/** Encaixa os cômodos na planta em blocos de três: um grande e dois pequenos. */
+function formato(i, n) { const r = n % 3, ini = n - r; if (i < ini) return i % 3 ? 'p' : 'g'; return r === 1 ? 'l' : 'm'; }
+function telaInicio() {
+  const l = itens(), falta = l.filter(i => !comprado(i)), feitos = l.filter(comprado);
+  const soma = falta.reduce((s, i) => s + (unitario(i) || 0) * (i.qtd || 1), 0), gasto = feitos.reduce((s, i) => s + (i.pago ?? (unitario(i) || 0) * (i.qtd || 1)), 0);
+  const sem = falta.filter(i => unitario(i) == null).length, cs = comodos();
+  const titulo = !l.length ? 'O apê está vazio. Comece pela primeira coisa que você precisa.'
+    : !falta.length ? 'Tudo comprado. O apê está pronto.'
+      : `${falta.length === 1 ? 'Falta 1 item' : `Faltam ${falta.length} itens`}${soma ? `, cerca de ${reais(soma)}` : ''}`;
+  const sub = [gasto ? `${reais(gasto)} já gastos` : '', sem && soma ? `${sem} ainda sem preço` : ''].filter(Boolean).join(' e ');
+  const planta = cs.map((c, k) => {
+    const d = l.filter(i => i.comodo === c.id), f = d.filter(comprado).length, r = d.filter(i => !comprado(i)).reduce((s, i) => s + (unitario(i) || 0) * (i.qtd || 1), 0);
+    const g = d.filter(comprado).reduce((s, i) => s + (i.pago ?? (unitario(i) || 0)), 0), passou = c.orcamento && g + r > c.orcamento, F = formato(k, cs.length);
+    return `<button class="comodo ${F}" style="--p:${d.length ? Math.round(f / d.length * 100) : 0}%" data-a="comodo" data-id="${esc(c.id)}"><b>${esc(c.nome)}</b>
+      <span>${d.length ? `${f} de ${d.length}` : 'Vazio'}${r && F !== 'p' ? `<br>${passou ? `<span class="subiu">${reais(r)} por comprar, passa do orçamento</span>` : `${reais(r)} por comprar`}` : r ? `<br>${reais(r)}` : ''}</span></button>`;
+  }).join('');
+  const rob = S.dados.config.robo, velho = falta.length && (() => { const d = falta.map(i => i.precoEm).filter(Boolean).sort().at(-1); return d && diasDesde(d) > 8 ? diasDesde(d) : 0; })();
+  const quedas = Object.values(S.dados.avisos).filter(a => S.dados.itens[a.item] && !comprado(S.dados.itens[a.item])).sort((a, b) => b.em.localeCompare(a.em)).slice(0, 6);
+  $('#t-inicio').innerHTML = `<div class="resumo"><h2>${titulo}</h2>${sub ? `<p>${sub}</p>` : ''}</div>
+    <div class="planta">${planta}</div>
+    ${velho ? `<div class="bloco"><div class="faixa"><p>Os preços têm ${velho} dias.${rob?.erro ? ' ' + esc(rob.erro) : ''}</p><button class="peq" data-a="todos">Atualizar agora</button></div></div>` : ''}
+    ${quedas.length ? `<div class="bloco"><h2>Preços que caíram</h2><div>${quedas.map(a => { const i = S.dados.itens[a.item]; return `<button class="item" data-a="abrir" data-id="${esc(i.id)}">${mini(i)}<span><span class="nome">${esc(i.nome)}</span><span class="det">${esc(a.loja)}, em ${dataBR(a.em)}${a.alvo ? '. Chegou no seu preço' : ''}</span></span><span class="preco num">${preco(a.para)}<small class="desceu">era ${preco(a.de)}</small></span></button>`; }).join('')}</div></div>` : ''}
+    ${!l.length ? `<div class="bloco"><div class="linha"><button class="pri" data-a="novo">Adicionar item</button><button data-a="ir" data-t="fotos">Começar por uma foto</button></div></div>` : ''}`;
+}
+const mini = i => imgBoa(i.mini) ? `<img class="mini" src="${esc(i.mini)}" alt="">` : `<span class="mini" aria-hidden="true">${esc((i.nome || '?')[0].toUpperCase())}</span>`;
+function linhaItem(i) {
+  const v = comprado(i) ? (i.pago ?? unitario(i)) : unitario(i), dif = !comprado(i) && i.anterior && i.melhor ? (i.melhor.preco - i.anterior) / i.anterior : 0;
+  const det = comprado(i) ? `Comprado${i.compradoEm ? ' em ' + dataBR(i.compradoEm) : ''}` : i.melhor ? i.escolhida?.loja || i.melhor.loja : i.alvo ? 'Seu preço máximo' : 'Sem preço ainda';
+  return `<button class="item ${comprado(i) ? 'feito' : ''}" data-a="abrir" data-id="${esc(i.id)}">${mini(i)}<span><span class="nome">${esc(i.nome)}${i.qtd > 1 ? ` (${i.qtd})` : ''}</span><span class="det">${esc(det)}</span></span>
+    <span class="preco num">${v != null ? preco(v) : ''}${Math.abs(dif) >= .01 ? `<small class="${dif < 0 ? 'desceu' : 'subiu'}">${dif < 0 ? 'caiu' : 'subiu'} ${Math.round(Math.abs(dif) * 100)}%</small>` : ''}</span></button>`;
+}
+function telaLista() {
+  const el = $('#t-lista'), ops = filtro.por === 'comodo' ? comodos() : tipos();
+  if (!el.firstChild) el.innerHTML = '<div class="filtros"><input id="busca" type="search" placeholder="Procurar na lista" aria-label="Procurar na lista"><div id="fPor"></div></div><div id="lst"></div>';
+  const bt = (a, v, t, on) => `<button data-a="${a}" data-v="${esc(v)}" aria-pressed="${on}">${esc(t)}</button>`;
+  $('#fPor').innerHTML = `<div class="fichas" style="margin-bottom:8px">${bt('por', 'comodo', 'Cômodo', filtro.por === 'comodo')}${bt('por', 'tipo', 'Tipo', filtro.por === 'tipo')}${bt('st', 'falta', 'A comprar', filtro.status === 'falta')}${bt('st', 'comprado', 'Comprados', filtro.status === 'comprado')}</div>
+    <div class="fichas">${bt('val', '', 'Todos', !filtro.valor)}${ops.map(o => bt('val', o.id, o.nome, filtro.valor === o.id)).join('')}</div>`;
+  const q = P.semAcento(filtro.busca);
+  const l = itens().filter(i => (filtro.status === 'comprado') === comprado(i) && (!filtro.valor || i[filtro.por] === filtro.valor) && (!q || P.semAcento([i.nome, i.obs, i.termo].join(' ')).includes(q)));
+  const grupos = [...ops.map(o => [o.nome, l.filter(i => i[filtro.por] === o.id)]), ['Sem lugar', l.filter(i => !ops.some(o => o.id === i[filtro.por]))]].filter(g => g[1].length);
+  $('#lst').innerHTML = grupos.map(([n, g]) => { const s = g.reduce((a, i) => a + (comprado(i) ? i.pago ?? unitario(i) ?? 0 : (unitario(i) || 0) * (i.qtd || 1)), 0); return `<section class="grupo"><header><h2>${esc(n)}</h2><span class="num">${s ? reais(s) : ''}</span></header>${g.map(linhaItem).join('')}</section>`; }).join('')
+    || `<div class="vazio"><p>${filtro.busca ? `Nada com “${esc(filtro.busca)}”.` : filtro.status === 'comprado' ? 'Nada comprado aqui ainda. Quando comprar, abra o item e toque em Comprei.' : 'Nada para comprar aqui.'}</p><button data-a="novo">Adicionar item</button></div>`;
+}
+
+// ---- fotos ----
+function telaFotos() {
+  const an = Object.values(S.dados.analises).sort((a, b) => b.em.localeCompare(a.em)), sg = Object.values(S.dados.sugestoes);
+  $('#t-fotos').innerHTML = `<h2>Cadastrar por foto</h2><p class="nota" style="margin-top:6px">Mande a foto de um ambiente. A IA separa os itens, busca parecidos nas lojas e deixa tudo aqui. Só entra na sua lista o que você escolher.</p>
+    <div class="acoesfoto"><button class="pri" data-a="foto" data-c="1">Tirar foto</button><button data-a="foto">Escolher da galeria</button></div>
+    ${chaveIA() || S.demo ? '' : '<p class="nota" style="margin-top:12px">Falta a chave grátis do Gemini para a IA ler as fotos. <a href="#" data-a="ir" data-t="ajustes">Cadastrar em Ajustes</a></p>'}
+    <div class="bloco">${an.length ? `<h2>Suas fotos</h2><div>${an.map(a => { const n = sg.filter(s => s.analise === a.id).length; return `<button class="analise" data-a="analise" data-id="${esc(a.id)}"><img src="${esc(imgBoa(a.mini) || '')}" alt=""><span><b>${esc(a.comodo ? nomeDe(comodos(), a.comodo) : 'Ambiente')}</b><br><span class="nota">${n ? `${n} ${n === 1 ? 'item esperando' : 'itens esperando'} você decidir` : 'Tudo decidido'}</span></span></button>`; }).join('')}</div>` : ''}</div>`;
+}
+async function novaFoto(camera) {
+  if (S.demo) return avisar('Na demonstração a IA fica desligada. Abra a foto de exemplo abaixo.');
+  if (!chaveIA()) { ir('ajustes'); return avisar('Cadastre a chave do Gemini para a IA ler a foto.'); }
+  const img = await escolherFoto(camera); if (!img) return;
+  const r = await perguntar('De qual cômodo é?', `<label>Cômodo<select name="c"><option value="">A IA decide item por item</option>${comodos().map(c => `<option value="${esc(c.id)}">${esc(c.nome)}</option>`).join('')}</select></label><p class="nota" style="margin-top:10px">A foto vai para o Gemini, do Google. No plano grátis o Google pode guardar e analisar o que recebe, então evite fotos com pessoas ou documentos.</p>`, 'Separar itens');
+  if (!r) return;
+  const foto = grande(img), id = S.novoId();
+  abrirFolha('Lendo a foto', `<img class="fotog" src="${foto}" alt="Foto enviada"><p id="prog" role="status">A IA está separando os itens. Leva alguns segundos.</p>`, { trava: true });
+  try {
+    const achados = await IA.separarItens(chaveIA(), foto.split(',')[1], comodos(), tipos(), r.c || null);
+    if (!achados.length) throw new Error('A IA não achou nenhum item para comprar nesta foto. Tente outra, com o ambiente mais de perto.');
+    const base = await abrirImg(foto);
+    S.salvar('fotos', id, { img: foto }, true);
+    S.salvar('analises', id, { em: new Date().toISOString(), comodo: r.c || null, mini: reduzir(base, 240, .7), por: S.quem() }, true);
+    achados.forEach((a, k) => {
+      const [y1, x1, y2, x2] = a.caixa || [0, 0, 1000, 1000], W = base.naturalWidth, H = base.naturalHeight;
+      S.salvar('sugestoes', `${id}-${k}`, { ...a, analise: id, ordem: k + 1, mini: a.caixa ? reduzir(base, 160, .72, [x1 / 1000 * W, y1 / 1000 * H, (x2 - x1) / 1000 * W, (y2 - y1) / 1000 * H]) : null }, true);
+    });
+    abrirAnalise(id);
+    if (P.temChaves(chaves())) buscarSugestoes(id);
+  } catch (e) { fecharFolha(); avisar(e.message); }
+}
+/** Busca parecidos para cada item da foto. Poupa o Google Shopping: só usa se as outras não acharem. */
+async function buscarSugestoes(analise) {
+  for (const s of sugestoesDe(analise)) {
+    if (!S.dados.sugestoes[s.id] || s.ofertas?.length) continue;
+    try {
+      const prontas = P.fontesProntas(chaves()), sem = prontas.filter(f => f !== 'google');
+      let r = sem.length ? await procurar(s, sem).catch(() => null) : null;
+      if (!r?.ofertas.length && prontas.includes('google')) r = await procurar(s, ['google']);
+      if (S.dados.sugestoes[s.id]) S.salvar('sugestoes', s.id, { ofertas: (r?.ofertas || []).slice(0, 6), buscado: hoje() });
+    } catch (e) { avisar(e.message); return; }
+  }
+}
+const sugestoesDe = a => Object.values(S.dados.sugestoes).filter(s => s.analise === a).sort((x, y) => x.ordem - y.ordem);
+async function abrirAnalise(id) {
+  let foto = S.dados.analises[id]?.mini;
+  const corpo = () => {
+    const l = sugestoesDe(id);
+    return `<div class="ambiente"><img src="${esc(imgBoa(foto) || '')}" alt="Foto do ambiente">${l.filter(s => s.caixa).map(s => { const [a, b, c, d] = s.caixa; return `<span class="marca" style="top:${a / 10}%;left:${b / 10}%;height:${(c - a) / 10}%;width:${(d - b) / 10}%"><i>${s.ordem}</i></span>`; }).join('')}</div>
+      ${l.length ? `<div>${l.map(s => { const o = s.ofertas?.[0]; return `<article class="sug"><span class="n">${s.ordem}</span><div><h3>${esc(s.nome)}${s.qtd > 1 ? ` (${s.qtd})` : ''}</h3><p class="nota">${esc(nomeDe(comodos(), s.comodo))}. ${esc(s.descricao)}</p>
+        <p class="num">${o ? `Parecido a partir de <b>${preco(o.preco)}</b>, ${esc(o.loja)}` : s.buscado ? 'Nenhum parecido encontrado nas lojas' : P.temChaves(chaves()) && !S.demo ? 'Buscando parecidos' : ''}</p></div>
+        <div class="linha"><button class="pri peq" data-a="aprovar" data-id="${esc(s.id)}">Pôr na lista</button>${s.ofertas?.length ? `<button class="peq" data-a="verSug" data-id="${esc(s.id)}">Ver parecidos</button>` : ''}<button class="perigo peq" data-a="descartar" data-id="${esc(s.id)}">Não quero</button></div></article>`; }).join('')}</div>`
+        : '<p>Você já decidiu todos os itens desta foto.</p>'}
+      <div><button class="perigo" data-a="apagarAnalise" data-id="${esc(id)}">Apagar esta foto</button></div>`;
+  };
+  abrirFolha('Itens da foto', corpo(), { redesenha: () => { $('.corpo').innerHTML = corpo(); } });
+  const eu = folha, f = await S.ler('fotos', id); if (f && folha === eu) { foto = f.img; folha.redesenha(); }
+}
+function aprovar(id, oferta) {
+  const s = S.dados.sugestoes[id]; if (!s) return;
+  const n = S.novoId(), d = hoje(), m = s.ofertas?.[0];
+  S.salvar('itens', n, {
+    nome: s.nome, termo: s.termo, obs: s.descricao, comodo: s.comodo, tipo: s.tipo, qtd: s.qtd || 1, prioridade: 2, status: 'falta', alvo: null, mini: s.mini || null,
+    daFoto: s.analise, criado: Date.now(), por: S.quem(), ...(m ? { melhor: resumoOferta(m, d), precoEm: d } : {}), ...(oferta ? { escolhida: { ...resumoOferta(oferta, d), id: oferta.id, img: oferta.img || null } } : {}),
+  }, true);
+  if (m) { S.salvar('ofertas', n, { lista: s.ofertas.map(o => ({ ...o, em: d })), em: d, erros: {} }, true); S.salvar('historico', n, { pontos: { [d]: { p: m.preco, l: m.loja } } }); }
+  S.apagar('sugestoes', id); avisar(`${s.nome} entrou na lista.`);
+}
+const resumoOferta = (o, em) => ({ preco: o.preco, loja: o.loja, link: o.link, titulo: o.titulo, fonte: o.fonte, em });
+
+// ================= folha: detalhe e cadastro =================
+function abrirFolha(titulo, html, op = {}) {
+  folha?.fecha?.(); const d = $('#folha'); folha = { ...op };
+  d.innerHTML = `<header><button class="voltar" data-a="fechar" aria-label="Voltar" ${op.trava ? 'disabled' : ''}><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2>${esc(titulo)}</h2></header><div class="corpo">${html}</div>`;
+  if (!d.open) d.showModal(); d.scrollTop = 0;
+}
+function fecharFolha() { folha?.fecha?.(); folha = null; const d = $('#folha'); if (d.open) d.close(); d.innerHTML = ''; }
+
+function abrirItem(id) {
+  let of = null, hist = null, foto = null, todas = false;
+  const corpo = () => {
+    const i = S.dados.itens[id]; if (!i) return '';
+    const m = i.escolhida || i.melhor, dif = i.anterior && i.melhor ? i.melhor.preco - i.anterior : 0, l = of?.lista || [], img = imgBoa(foto) || imgBoa(i.mini);
+    const erros = Object.entries(of?.erros || {}).map(([f, t]) => `${P.FONTES[f]} ${t}`);
+    return `${img ? `<img class="fotog" ${foto ? '' : 'style="max-height:170px"'} src="${esc(img)}" alt="${esc(i.nome)}">` : ''}
+      <div class="melhor num">${comprado(i) ? `<span>Comprado${i.compradoEm ? ' em ' + dataBR(i.compradoEm) : ''}</span>${i.pago != null ? `<strong>${reais(i.pago, i.pago % 1)}</strong>` : ''}`
+        : m ? `<span>${i.escolhida ? 'A oferta que você escolheu' : 'Melhor preço'}</span><strong>${preco(m.preco)}</strong><span>${esc(m.loja)}, visto em ${dataBR(m.em)}${Math.abs(dif) >= 1 ? `. <span class="${dif < 0 ? 'desceu' : 'subiu'}">${dif < 0 ? 'Caiu' : 'Subiu'} ${reais(Math.abs(dif))}</span>` : ''}</span>${i.escolhida && i.melhor?.preco < m.preco ? `<span class="nota">Há outra por ${preco(i.melhor.preco)}, ${esc(i.melhor.loja)}</span>` : ''}`
+          : '<span>Ainda sem preço</span>'}</div>
+      <div class="linha">${comprado(i) ? `<button data-a="desfazer" data-id="${esc(id)}">Voltar para a lista</button>` : `<button class="pri" data-a="buscar" data-id="${esc(id)}">Buscar preços</button><button data-a="comprei" data-id="${esc(id)}">Comprei</button>`}<button class="limpo" data-a="editar" data-id="${esc(id)}">Editar</button></div>
+      <dl class="dados"><dt>Cômodo</dt><dd>${esc(nomeDe(comodos(), i.comodo))}</dd><dt>Tipo</dt><dd>${esc(nomeDe(tipos(), i.tipo))}</dd>${i.qtd > 1 ? `<dt>Quantidade</dt><dd>${i.qtd}</dd>` : ''}${i.alvo ? `<dt>Preço máximo</dt><dd class="num">${reais(i.alvo)}</dd>` : ''}<dt>Prioridade</dt><dd>${['', 'Preciso logo', 'Normal', 'Pode esperar'][i.prioridade || 2]}</dd>${i.obs ? `<dt>Detalhes</dt><dd>${esc(i.obs)}</dd>` : ''}</dl>
+      ${historico(i, hist)}
+      ${l.length || erros.length ? `<section><h2>Nas lojas</h2>${erros.length ? `<p class="nota">${esc(erros.join('. '))}.</p>` : ''}<p class="nota">Frete, cupom e desconto no Pix podem mudar o valor na loja.</p>
+        <div>${(todas ? l : l.slice(0, 6)).map(o => ofertaHtml(o, i)).join('')}</div>${l.length > 6 && !todas ? `<button class="limpo" data-a="todas">Ver todas as ${l.length}</button>` : ''}</section>` : ''}`;
+  };
+  const red = () => { if (!S.dados.itens[id]) return fecharFolha(); $('.corpo').innerHTML = corpo(); $('#folha h2').textContent = S.dados.itens[id].nome; };
+  abrirFolha(S.dados.itens[id].nome, corpo(), { redesenha: red, item: id });
+  folha.todas = () => { todas = true; red(); };
+  const eu = folha, so = f => (...a) => { if (folha === eu) f(...a); };
+  const s1 = S.acompanhar('ofertas', id, so(d => { of = d; red(); })), s2 = S.acompanhar('historico', id, so(d => { hist = d; red(); }));
+  folha.fecha = () => { s1(); s2(); };
+  if (S.dados.itens[id].temFoto) S.ler('fotos', id).then(so(d => { if (d) { foto = d.img; red(); } }));
+}
+function ofertaHtml(o, i) {
+  const minha = P.mesma(o, i?.escolhida), lk = linkBom(o.link), im = linkBom(o.img);
+  return `<article class="oferta ${minha ? 'minha' : ''}">${im ? `<img src="${esc(im)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="mini"></span>'}<span class="t">${esc(o.titulo)}</span>
+    <span class="v num"><b>${preco(o.preco)}</b><span class="nota">${esc(o.loja)}${o.frete === 'gratis' ? ', frete grátis' : ''}${o.em && o.em !== hoje() ? `, visto em ${dataBR(o.em)}` : ''}</span></span>
+    <span class="linha">${lk ? `<a class="peq" href="${esc(lk)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center">Abrir na loja</a>` : ''}${i && !comprado(i) ? `<button class="limpo peq" data-a="escolher" data-id="${esc(i.id)}" data-f="${esc(o.fonte)}" data-o="${esc(o.id)}">${minha ? 'Deixar de acompanhar' : 'Acompanhar esta'}</button>` : ''}</span></article>`;
+}
+
+// ---- histórico: uma linha com o melhor preço de cada busca ----
+function historico(i, h) {
+  const p = Object.entries(h?.pontos || {}).map(([d, v]) => ({ d, p: v.p, l: v.l })).sort((a, b) => a.d.localeCompare(b.d)).slice(-60);
+  if (p.length < 2) return p.length ? '<p class="nota">O gráfico de preços aparece depois da segunda busca.</p>' : '';
+  const vs = p.map(x => x.p), meta = i.alvo && i.alvo > Math.min(...vs) * .6 && i.alvo < Math.max(...vs) * 1.4 ? i.alvo : null;
+  let lo = Math.min(...vs, meta ?? Infinity), hi = Math.max(...vs, meta ?? 0); const f = (hi - lo) * .15 || hi * .05; lo = Math.max(0, lo - f); hi += f;
+  const W = 640, H = 170, x0 = 4, x1 = W - 8, y0 = 12, y1 = H - 26, t = p.map(x => Date.parse(x.d)), X = k => x0 + (t[k] - t[0]) / (t.at(-1) - t[0] || 1) * (x1 - x0), Y = v => y1 - (v - lo) / (hi - lo) * (y1 - y0);
+  const menor = vs.indexOf(Math.min(...vs));
+  return `<section><h2>Histórico de preços</h2><p id="dica" class="nota num">Menor: <b>${preco(vs[menor])}</b> em ${dataBR(p[menor].d)}, ${esc(p[menor].l)}</p>
+    <div class="grafico" data-g='${esc(JSON.stringify(p.map((x, k) => [x.d, x.p, x.l, +(X(k) / W * 100).toFixed(2)])))}'><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Melhor preço de ${dataBR(p[0].d)} a ${dataBR(p.at(-1).d)}: de ${preco(vs[0])} para ${preco(vs.at(-1))}">
+      <line class="grade" x1="0" x2="${W}" y1="${y1}" y2="${y1}" vector-effect="non-scaling-stroke"/>${meta ? `<line class="meta" x1="0" x2="${W}" y1="${Y(meta)}" y2="${Y(meta)}" vector-effect="non-scaling-stroke"/>` : ''}
+      <polyline class="serie" vector-effect="non-scaling-stroke" points="${p.map((x, k) => X(k).toFixed(1) + ',' + Y(x.p).toFixed(1)).join(' ')}"/></svg>
+      <i class="cur" style="position:absolute;width:12px;height:12px;margin:-6px;border-radius:50%;background:var(--acao);border:2px solid var(--papel);left:${X(p.length - 1) / W * 100}%;top:${Y(vs.at(-1)) / H * 100}%" data-y="${vs.map(v => (Y(v) / H * 100).toFixed(2)).join(',')}"></i></div>
+    <div class="linha nota num" style="justify-content:space-between"><span>${dataBR(p[0].d)}</span>${meta ? `<span>Tracejado: seu máximo, ${reais(meta)}</span>` : ''}<span>${dataBR(p.at(-1).d)}</span></div>
+    <details><summary>Ver em tabela</summary><table class="num"><tr><th>Dia</th><th>Preço</th><th>Loja</th></tr>${[...p].reverse().map(x => `<tr><td>${dataBR(x.d)}</td><td>${preco(x.p)}</td><td>${esc(x.l)}</td></tr>`).join('')}</table></details></section>`;
+}
+for (const ev of ['pointermove', 'pointerdown']) document.addEventListener(ev, e => {
+  const g = e.target.closest?.('.grafico'); if (!g) return;
+  const d = JSON.parse(g.dataset.g), r = g.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 100;
+  let k = 0; d.forEach((q, n) => { if (Math.abs(q[3] - x) < Math.abs(d[k][3] - x)) k = n; });
+  const c = g.querySelector('.cur'); c.style.left = d[k][3] + '%'; c.style.top = c.dataset.y.split(',')[k] + '%';
+  $('#dica').innerHTML = `${dataBR(d[k][0])}: <b>${preco(d[k][1])}</b>, ${esc(d[k][2])}`;
+});
+
+// ---- cadastro ----
+function abrirForm(id) {
+  const i = id ? S.dados.itens[id] : { comodo: filtro.por === 'comodo' && tela === 'lista' ? filtro.valor : '', qtd: 1, prioridade: 2 };
+  let nova = null;                       // imagem escolhida agora
+  const op = (l, v) => l.map(x => `<option value="${esc(x.id)}" ${x.id === v ? 'selected' : ''}>${esc(x.nome)}</option>`).join('');
+  abrirFolha(id ? 'Editar item' : 'Adicionar item', `<form id="fi" class="pilha">
+    ${!id && chaveIA() ? '<div class="pilha" style="gap:8px"><label>Escreva do seu jeito<input name="livre" placeholder="geladeira inox até R$ 4.000" enterkeyhint="go"></label><button type="button" class="peq" data-a="entender" style="justify-self:start">Preencher com a IA</button></div>' : ''}
+    <label>Nome<input name="nome" required maxlength="80" value="${esc(i.nome)}" placeholder="Sofá de 3 lugares"></label>
+    <label>O que procurar nas lojas<input name="termo" maxlength="120" value="${esc(i.termo)}" placeholder="Igual ao nome, se deixar vazio"></label>
+    <div class="dois"><label>Cômodo<select name="comodo">${op(comodos(), i.comodo)}</select></label><label>Tipo<select name="tipo">${op(tipos(), i.tipo)}</select></label></div>
+    <div class="dois"><label>Preço máximo<input name="alvo" inputmode="decimal" value="${i.alvo ? String(i.alvo).replace('.', ',') : ''}" placeholder="R$"></label><label>Quantidade<input name="qtd" type="number" min="1" max="99" value="${i.qtd || 1}"></label></div>
+    <label>Prioridade<select name="prioridade"><option value="1" ${i.prioridade === 1 ? 'selected' : ''}>Preciso logo</option><option value="2" ${(i.prioridade || 2) === 2 ? 'selected' : ''}>Normal</option><option value="3" ${i.prioridade === 3 ? 'selected' : ''}>Pode esperar</option></select></label>
+    <label>Detalhes<textarea name="obs" maxlength="600" placeholder="Medidas, cor, voltagem">${esc(i.obs)}</textarea></label>
+    <div class="pilha" style="gap:8px"><img id="prev" class="fotog" ${imgBoa(i.mini) ? `src="${esc(i.mini)}" style="max-height:170px"` : 'hidden'} alt="Foto do item"><div class="linha"><button type="button" class="peq" data-a="fotoItem" data-c="1">Tirar foto</button><button type="button" class="peq" data-a="fotoItem">Escolher da galeria</button></div></div>
+    <button class="pri">${id ? 'Salvar' : 'Adicionar'}</button>${id ? `<button type="button" class="perigo" data-a="apagarItem" data-id="${esc(id)}">Apagar item</button>` : ''}</form>`);
+  folha.foto = async cam => { const g = await escolherFoto(cam); if (g) { nova = g; const p = $('#prev'); p.src = reduzir(g, 900, .8); p.style.maxHeight = ''; p.hidden = false; } };
+  $('#fi').onsubmit = e => {
+    e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)), n = id || S.novoId(), nome = f.nome.trim(); if (!nome) return;
+    const termo = f.termo.trim() || nome, mudou = id && termo !== i.termo;
+    S.salvar('itens', n, {
+      nome, termo, comodo: f.comodo, tipo: f.tipo, alvo: P.numero(f.alvo), qtd: Math.max(1, parseInt(f.qtd) || 1), prioridade: +f.prioridade, obs: f.obs.trim(),
+      ...(id ? {} : { status: 'falta', criado: Date.now(), por: S.quem() }), ...(nova ? { mini: quadrado(nova), temFoto: true } : {}),
+      ...(mudou ? { melhor: null, escolhida: null, anterior: null, precoEm: null } : {}),   // outro produto: os preços antigos não valem mais
+    });
+    if (mudou) { S.apagar('ofertas', n); S.apagar('historico', n); }
+    if (nova) S.salvar('fotos', n, { img: grande(nova) }, true);
+    avisar(id ? 'Salvo.' : `${nome} entrou na lista.`); abrirItem(n);
+    if ((!id || mudou) && P.temChaves(chaves()) && !S.demo) comEspera($('#folha [data-a=buscar]'), 'Buscando nas lojas', () => atualizarItem(n));
+  };
+}
+
+// ================= ajustes =================
+function telaAjustes() {
+  const c = chaves(), rob = S.dados.config.robo, lixo = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  const ed = (l, k) => l.map(x => `<div class="ed ${k === 'tipos' ? 'sem' : ''}" data-id="${esc(x.id)}"><input value="${esc(x.nome)}" aria-label="Nome" maxlength="30">${k === 'comodos' ? `<input value="${x.orcamento || ''}" inputmode="numeric" placeholder="Orçamento" aria-label="Orçamento de ${esc(x.nome)}">` : ''}<button data-a="tirar" aria-label="Tirar ${esc(x.nome)}">${lixo}</button></div>`).join('');
+  const seg = (n, t, v) => `<label>${t}<input name="${n}" type="password" autocomplete="off" placeholder="${v ? 'Salva. Digite para trocar' : ''}"></label>`;
+  $('#t-ajustes').innerHTML = `
+  <section class="sec"><h2>Atualização semanal</h2><p>${rob?.ultima ? `O robô passou em ${dataBR(rob.ultima.slice(0, 10))} e atualizou ${rob.itens ?? 0} itens.${rob.erro ? ' ' + esc(rob.erro) : ''}` : 'O robô ainda não rodou. Enquanto isso, atualize por aqui.'}</p><div><button data-a="todos">Atualizar todos agora</button></div></section>
+  <section class="sec"><h2>IA (Gemini)</h2><p class="nota">Lê as fotos e confere as ofertas. A chave é grátis e fica só neste aparelho.</p>
+    <form id="fIA" class="pilha">${seg('gemini', 'Chave do Gemini', chaveIA())}<label class="linha" style="flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" name="robo" ${c.gemini ? 'checked' : ''}><span>Usar também no robô semanal. Para isso ela fica guardada no seu banco de dados.</span></label><div class="linha"><button class="pri">Salvar e testar</button><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Criar chave grátis</a></div></form></section>
+  <section class="sec"><h2>Lojas</h2><p class="nota">Estas chaves ficam no seu banco de dados, que só a sua conta lê, para o celular e o robô usarem as mesmas.</p>
+    <form id="fLojas" class="pilha"><h3>Mercado Livre</h3><div class="dois"><label>ID do aplicativo<input name="mlId" autocomplete="off" value="${esc(c.mlId)}"></label>${seg('mlSegredo', 'Chave secreta', c.mlSegredo)}</div><a href="https://developers.mercadolivre.com.br/devcenter" target="_blank" rel="noopener">Criar aplicativo no Mercado Livre</a>
+    <h3>Shopee</h3><div class="dois"><label>App ID<input name="shopeeId" autocomplete="off" value="${esc(c.shopeeId)}"></label>${seg('shopeeSegredo', 'Senha da API', c.shopeeSegredo)}</div><a href="https://affiliate.shopee.com.br/open_api" target="_blank" rel="noopener">Pedir acesso na Shopee Afiliados</a>
+    <h3>Outras lojas</h3>${seg('serpapi', 'Chave da SerpApi', c.serpapi)}<a href="https://serpapi.com/users/sign_up" target="_blank" rel="noopener">Criar conta na SerpApi</a>
+    <div><button class="pri">Salvar e testar</button></div><p id="rLojas" class="nota" role="status"></p></form></section>
+  <section class="sec"><h2>Cômodos</h2><div id="edC" class="pilha" style="gap:8px">${ed(comodos(), 'comodos')}</div><div class="linha"><button class="peq" data-a="mais" data-k="edC">Adicionar cômodo</button><button class="pri peq" data-a="salvarGeral">Salvar</button></div></section>
+  <section class="sec"><h2>Tipos</h2><div id="edT" class="pilha" style="gap:8px">${ed(tipos(), 'tipos')}</div><div class="linha"><button class="peq" data-a="mais" data-k="edT">Adicionar tipo</button><button class="pri peq" data-a="salvarGeral">Salvar</button></div></section>
+  <section class="sec"><h2>Aplicativo</h2><p id="versao">${window.Android ? 'Versão ' + esc(Android.version()) : 'A busca nas lojas funciona no app Android.'}</p><div class="linha">${window.Android ? '<button data-a="atualizarApp">Procurar atualização</button>' : `<a href="https://github.com/${REPO}/releases/latest/download/ComprasDoApe.apk">Baixar o app Android</a>`}<button data-a="backup">Baixar backup</button></div></section>
+  <section class="sec" style="border:0"><p class="nota">${S.demo ? 'Você está vendo dados de exemplo.' : 'Conta: ' + esc(S.usuario?.email)}</p><div><button class="perigo" data-a="sair">${S.demo ? 'Sair da demonstração' : 'Sair da conta'}</button></div></section>`;
+  $('#fIA').onsubmit = e => {
+    e.preventDefault(); const f = new FormData(e.target), nova = String(f.get('gemini')).replace(/\s+/g, ''), k = nova || chaveIA(); if (!k) return avisar('Cole a chave do Gemini.');
+    comEspera(e.submitter, 'Testando', async () => { await IA.testarChave(k); local.por('gemini', k); if (!S.demo) S.salvar('config', 'chaves', { gemini: f.get('robo') ? k : null }); e.target.reset(); document.activeElement?.blur(); avisar('A IA está funcionando.'); telaAjustes(); });
+  };
+  $('#fLojas').onsubmit = e => {
+    e.preventDefault(); if (S.demo) return avisar('Entre com sua conta para cadastrar as chaves.');
+    const f = Object.fromEntries(new FormData(e.target)), n = { mlId: f.mlId.trim() || null, shopeeId: f.shopeeId.trim() || null };
+    for (const k of ['mlSegredo', 'shopeeSegredo', 'serpapi']) if (f[k].trim()) n[k] = f[k].trim();
+    const todas = { ...chaves(), ...n }; S.salvar('config', 'chaves', n);
+    comEspera(e.submitter, 'Testando', async () => {
+      const prontas = P.fontesProntas(todas); if (!prontas.length) return void ($('#rLojas').textContent = 'Salvo. Faltam chaves para testar.');
+      const r = await P.buscarOfertas({ nome: 'Liquidificador', termo: 'liquidificador' }, todas, { http });
+      $('#rLojas').textContent = prontas.map(x => `${P.FONTES[x]}: ${r.erros[x] || 'funcionando'}`).join('. ') + '.';
+      for (const i of e.target.querySelectorAll('[type=password]')) if (i.value) { i.value = ''; i.placeholder = 'Salva. Digite para trocar'; }
+    });
+  };
+}
+function salvarGeral() {
+  const pega = (s, orc) => [...document.querySelectorAll(s + ' .ed')].map(d => { const [n, o] = d.querySelectorAll('input'); return { id: d.dataset.id || S.novoId(), nome: n.value.trim(), ...(orc && P.numero(o.value) ? { orcamento: P.numero(o.value) } : {}) }; }).filter(x => x.nome);
+  const c = pega('#edC', true), t = pega('#edT'); if (!c.length || !t.length) return avisar('Deixe pelo menos um cômodo e um tipo.');
+  document.activeElement?.blur(); S.salvar('config', 'geral', { comodos: c, tipos: t }); avisar('Salvo.');
+}
+
+// ================= atualização do app Android =================
+let novaVersao = null;
+async function procurarVersao(mostrar) {
+  if (!window.Android) return;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } }), j = await r.json();
+    const v = (j.tag_name || '').replace(/^v/, ''), apk = (j.assets || []).find(a => /\.apk$/.test(a.name)), n = s => s.split('.').map(Number).reduce((a, b) => a * 10000 + (b || 0), 0);
+    if (!apk || n(v) <= n(Android.version())) { if (mostrar) avisar('Você já tem a versão mais nova.'); return; }
+    novaVersao = apk.url;
+    if (await perguntar('Tem versão nova do app', `<p>Versão ${esc(v)}. O Android vai pedir para confirmar a instalação.</p>`, 'Atualizar')) instalar();
+  } catch { if (mostrar) avisar('Não consegui procurar agora. Confira a internet.'); }
+}
+function instalar() {
+  if (!Android.canInstall()) { avisar('Ative “Permitir desta fonte” e volte aqui para atualizar.'); Android.openInstallPermission(); return; }
+  avisar('Baixando a atualização.'); Android.installUpdate(novaVersao);
+}
+window.onUpdateProgress = p => { if (p % 20 === 0) avisar(p < 100 ? `Baixando a atualização, ${p}%` : 'Pronto. Confirme na tela do Android.'); };
+window.onUpdateError = m => avisar('Não consegui baixar a atualização: ' + m);
+window.onFileSaved = ok => { if (ok) avisar('Backup salvo.'); else if (ok === false) avisar('Não consegui salvar o backup.'); };
+window.onAndroidBack = () => { if ($('#perg').open) { $('#perg').close(); return true; } if (folha?.trava) return true; if (folha) { fecharFolha(); return true; } if (tela !== 'inicio' && !$('#app').hidden) { ir('inicio'); return true; } return false; };
+
+// ================= ações =================
+const ACOES = {
+  entrar: b => comEspera(b, 'Abrindo o Google', async () => { $('#loginMsg').textContent = ''; try { await S.entrar(); } catch (e) { if (!/cancelado/.test(e.message)) $('#loginMsg').textContent = 'Não deu para entrar: ' + e.message; } }),
+  demo: async () => S.entrarDemo((await import('./demo.js')).criar(hoje())),
+  ir: b => ir(b.dataset.t), novo: () => abrirForm(), fechar: () => fecharFolha(),
+  comodo: b => { filtro = { ...filtro, por: 'comodo', valor: b.dataset.id, status: 'falta', busca: '' }; if ($('#busca')) $('#busca').value = ''; ir('lista'); },
+  por: b => { filtro.por = b.dataset.v; filtro.valor = ''; telaLista(); }, st: b => { filtro.status = b.dataset.v; telaLista(); }, val: b => { filtro.valor = b.dataset.v; telaLista(); },
+  abrir: b => abrirItem(b.dataset.id), editar: b => abrirForm(b.dataset.id), todas: () => folha.todas(),
+  buscar: b => comEspera(b, 'Buscando nas lojas', async () => { const r = await atualizarItem(b.dataset.id); avisar(r.achou ? `${r.achou} ofertas encontradas.` : 'Nada encontrado. Tente mudar o que procurar, em Editar.'); }),
+  todos: b => atualizarTodos(b),
+  comprei: async b => { const i = S.dados.itens[b.dataset.id], v = unitario(i); const r = await perguntar('Quanto você pagou?', `<label>Valor total${i.qtd > 1 ? ` das ${i.qtd} unidades` : ''}<input name="v" inputmode="decimal" value="${v ? (v * (i.qtd || 1)).toFixed(2).replace('.', ',') : ''}"></label>`, 'Comprei'); if (r) { S.salvar('itens', i.id, { status: 'comprado', pago: P.numero(r.v), compradoEm: hoje() }); avisar(`${i.nome} comprado.`); } },
+  desfazer: b => S.salvar('itens', b.dataset.id, { status: 'falta', pago: null, compradoEm: null }),
+  escolher: async b => { const i = S.dados.itens[b.dataset.id], alvo = { fonte: b.dataset.f, id: b.dataset.o }; if (P.mesma(alvo, i.escolhida)) return S.salvar('itens', i.id, { escolhida: null }); const o = (await S.ler('ofertas', i.id))?.lista.find(x => P.mesma(x, alvo)); if (o) { S.salvar('itens', i.id, { escolhida: { ...resumoOferta(o, o.em || hoje()), id: o.id, img: o.img || null } }); avisar('O robô vai acompanhar o preço desta oferta.'); } },
+  fotoItem: b => folha.foto(!!b.dataset.c),
+  entender: b => comEspera(b, 'Entendendo', async () => { const f = $('#fi'), t = f.livre.value.trim(); if (!t) return f.livre.focus(); const r = await IA.entenderPedido(chaveIA(), t, comodos(), tipos()); for (const k of ['nome', 'termo', 'comodo', 'tipo', 'qtd']) if (r[k]) f[k].value = r[k]; if (r.alvo) f.alvo.value = String(r.alvo).replace('.', ','); }),
+  apagarItem: async b => { const id = b.dataset.id; if (!await perguntar('Apagar este item?', '<p>O histórico de preços dele também some. Não dá para desfazer.</p>', 'Apagar')) return; fecharFolha(); for (const c of ['itens', 'ofertas', 'historico', 'fotos']) S.apagar(c, id); for (const a of Object.values(S.dados.avisos)) if (a.item === id) S.apagar('avisos', a.id); avisar('Item apagado.'); },
+  foto: b => novaFoto(!!b.dataset.c), analise: b => abrirAnalise(b.dataset.id),
+  aprovar: b => aprovar(b.dataset.id), descartar: b => S.apagar('sugestoes', b.dataset.id),
+  verSug: b => { const s = S.dados.sugestoes[b.dataset.id]; abrirFolha(s.nome, `<p class="nota">São parecidos com o da foto, não necessariamente o mesmo modelo.</p><div>${s.ofertas.map((o, k) => ofertaHtml(o).replace('</span></article>', `<button class="peq" data-a="aprovarCom" data-id="${esc(s.id)}" data-k="${k}">Pôr na lista com esta</button></span></article>`)).join('')}</div>`, { volta: s.analise }); },
+  aprovarCom: b => { const s = S.dados.sugestoes[b.dataset.id], a = s.analise; aprovar(s.id, s.ofertas[+b.dataset.k]); abrirAnalise(a); },
+  apagarAnalise: async b => { const id = b.dataset.id; if (!await perguntar('Apagar esta foto?', '<p>Os itens que você ainda não decidiu somem junto. O que já está na lista fica.</p>', 'Apagar')) return; fecharFolha(); sugestoesDe(id).forEach(s => S.apagar('sugestoes', s.id)); S.apagar('fotos', id); S.apagar('analises', id); },
+  mais: b => { const k = b.dataset.k, e = $('#' + k); e.insertAdjacentHTML('beforeend', `<div class="ed ${k === 'edT' ? 'sem' : ''}"><input aria-label="Nome" maxlength="30">${k === 'edC' ? '<input inputmode="numeric" placeholder="Orçamento" aria-label="Orçamento">' : ''}<button data-a="tirar" aria-label="Tirar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`); e.lastChild.querySelector('input').focus(); },
+  tirar: b => { const d = b.closest('.ed'), k = d.parentElement.id === 'edC' ? 'comodo' : 'tipo', n = itens().filter(i => i[k] === d.dataset.id).length; if (d.dataset.id && n) return avisar(`Ainda há ${n} ${n === 1 ? 'item' : 'itens'} aqui. Mude ${n === 1 ? 'ele' : 'eles'} de lugar antes.`); d.remove(); },
+  salvarGeral, atualizarApp: () => procurarVersao(true), sair: () => S.sair(),
+  backup: b => comEspera(b, 'Preparando', async () => { const t = JSON.stringify(await S.tudo()), n = `compras-do-ape-${hoje()}.json`; if (window.Android) return Android.saveFile(n, t); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([t], { type: 'application/json' })); a.download = n; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }),
+};
+document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; if (b.tagName === 'A') e.preventDefault(); const voltar = b.dataset.a === 'fechar' && folha?.volta; ACOES[b.dataset.a]?.(b); if (voltar) abrirAnalise(voltar); });
+document.addEventListener('input', e => { if (e.target.id === 'busca') { filtro.busca = e.target.value; telaLista(); } });
+$('#folha').addEventListener('cancel', e => { e.preventDefault(); if (!folha?.trava) fecharFolha(); });
+
+function mostrarLogin(msg = '') { fecharFolha(); $('#app').hidden = $('#nav').hidden = true; $('#login').hidden = false; $('#situacao').textContent = ''; $('#loginMsg').textContent = msg; }
+S.ligar({ mudou: desenhar, saiu: () => mostrarLogin($('#loginMsg').textContent), erro: (login, msg) => login ? mostrarLogin(login) : avisar(msg) });
+if (new URLSearchParams(location.search).has('demo')) ACOES.demo(); else S.iniciar().catch(e => { console.error(e); mostrarLogin('Não consegui abrir os dados. Confira a internet e abra de novo.'); });
+window.Android?.ready?.();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+setTimeout(() => procurarVersao(false), 4000);

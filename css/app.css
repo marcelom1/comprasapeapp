@@ -1,0 +1,159 @@
+/* Planta baixa: paredes em petróleo, papel frio, e a luz amarela acende o cômodo conforme ele é comprado */
+@font-face{font-family:"Schibsted Grotesk";src:url(../vendor/fonte.woff2) format("woff2");font-weight:400 900;font-display:swap}
+:root{
+  color-scheme:light dark;
+  --papel:light-dark(#f3f6f5,#0d2229); --folha:light-dark(#ffffff,#14303a); --tinta:light-dark(#12343b,#e4efec);
+  --fraca:light-dark(#51696e,#9db8b8); --traco:light-dark(#cfdadA,#29464f); --parede:light-dark(#12343b,#8fb0b0);
+  --luz:light-dark(#ffd447,#6d5410); --luz-forte:#ffd447; --acao:light-dark(#0b57a4,#8cc4ff); --na-acao:light-dark(#ffffff,#0d2229);
+  --desceu:light-dark(#0d6b45,#6fd6a4); --subiu:light-dark(#a8321a,#ff9c84);
+  --nav:64px;
+}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--papel);color:var(--tinta);font:16px/1.5 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+.larg{max-width:720px;margin:0 auto;padding-inline:16px}
+h1,h2,h3,p{margin:0}
+h1{font-size:17px;font-weight:700}
+h2{font-size:20px;font-weight:700;line-height:1.25}
+h3{font-size:16px;font-weight:700}
+button,input,textarea,select{font:inherit;color:inherit}
+svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+button{min-height:44px;padding:0 16px;border:1.5px solid var(--traco);border-radius:6px;background:var(--folha);font-weight:500;cursor:pointer}
+button:disabled{opacity:.55;cursor:default}
+:is(button,input,textarea,select,a,summary):focus-visible{outline:3px solid var(--acao);outline-offset:2px}
+.pri{background:var(--acao);border-color:var(--acao);color:var(--na-acao);font-weight:700}
+.limpo{background:none;border-color:transparent;color:var(--acao)}
+.perigo{background:none;border-color:transparent;color:var(--subiu)}
+.peq{min-height:40px;padding:0 12px;font-size:15px}
+input,textarea,select{width:100%;min-height:46px;padding:10px 12px;border:1.5px solid var(--traco);border-radius:6px;background:var(--folha)}
+textarea{min-height:76px;resize:vertical}
+label{display:block;font-size:15px;color:var(--fraca)}
+label>:is(input,select,textarea){margin-top:4px;color:var(--tinta)}
+input[type=checkbox]{width:22px;min-height:22px;height:22px;margin:0;accent-color:var(--acao);flex:none}
+a{color:var(--acao)}
+.nota{font-size:15px;color:var(--fraca)}
+.erro{color:var(--subiu);font-size:15px}.erro:empty{display:none}
+.linha{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.fim{justify-content:flex-end}
+.pilha{display:grid;gap:14px}
+.dois{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+td{font-variant-numeric:tabular-nums}
+
+.topo{position:sticky;top:0;z-index:5;background:var(--papel);padding:calc(12px + env(safe-area-inset-top)) 0 10px}
+.topo .larg{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+#situacao{font-size:14px;color:var(--fraca)}
+main{padding-bottom:calc(var(--nav) + env(safe-area-inset-bottom) + 28px)}
+.tela{padding-top:6px}
+
+/* ---- planta ---- */
+.resumo{padding:6px 0 18px}
+.resumo h2{font-size:clamp(26px,7.4vw,36px);line-height:1.12;letter-spacing:-.015em;text-wrap:balance}
+.resumo p{margin-top:8px;color:var(--fraca)}
+.planta{display:grid;grid-template-columns:repeat(6,1fr);grid-auto-rows:86px;gap:5px;background:var(--parede);border:5px solid var(--parede)}
+.comodo{position:relative;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:2px;text-align:left;min-height:0;padding:10px 11px;border:0;border-radius:0;color:var(--tinta);overflow:hidden;
+  background:linear-gradient(to top,var(--luz) var(--p),var(--papel) var(--p))}
+.comodo:focus-visible{outline-offset:-6px}
+.comodo b{font-size:16px;line-height:1.2;overflow-wrap:anywhere}
+.comodo span{font-size:14px;line-height:1.25;font-weight:400}
+.comodo.g{grid-column:span 4;grid-row:span 2}
+.comodo.g b{font-size:22px}
+.comodo.p{grid-column:span 2}
+.comodo.m{grid-column:span 3}
+.comodo.l{grid-column:span 6}
+/* a porta: o vão na parede e o arco de abertura */
+.comodo::after{content:"";position:absolute;right:0;bottom:0;width:26px;height:26px;border:1.5px solid var(--parede);border-width:1.5px 0 0 1.5px;border-top-left-radius:26px;opacity:.55;pointer-events:none}
+.bloco{margin-top:28px;display:grid;gap:10px}
+.faixa{padding:12px 14px;border-left:5px solid var(--luz-forte);background:var(--folha);display:grid;gap:8px;justify-items:start}
+
+/* ---- listas ---- */
+.filtros{position:sticky;top:calc(46px + env(safe-area-inset-top));z-index:4;background:var(--papel);padding-bottom:10px;display:grid;gap:10px}
+.fichas{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin-inline:-16px;padding-inline:16px}
+.fichas::-webkit-scrollbar{display:none}
+.fichas button{flex:none;min-height:40px;padding:0 13px;font-size:15px}
+[aria-pressed=true]{background:var(--tinta)!important;color:var(--papel)!important;border-color:var(--tinta)!important}
+.grupo{margin-top:18px}
+.grupo>header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding-bottom:6px;border-bottom:3px solid var(--parede)}
+.grupo>header span{font-size:15px;color:var(--fraca)}
+.item{display:grid;grid-template-columns:56px 1fr auto;gap:12px;align-items:center;width:100%;min-height:76px;padding:10px 0;border:0;border-bottom:1.5px solid var(--traco);border-radius:0;background:none;text-align:left;font-weight:400}
+.mini{width:56px;height:56px;object-fit:cover;border-radius:4px;background:var(--traco);display:grid;place-items:center;font-weight:700;font-size:20px;color:var(--fraca)}
+.item .nome{font-weight:500;line-height:1.3;display:block;overflow-wrap:anywhere}
+.item .det{font-size:14px;color:var(--fraca);line-height:1.35;display:block}
+.item .preco{text-align:right;white-space:nowrap;font-weight:700}
+.item .preco small{display:block;font-weight:500;font-size:14px}
+.desceu{color:var(--desceu)}.subiu{color:var(--subiu)}
+.item.feito .mini{outline:4px solid var(--luz-forte);outline-offset:-4px}
+.vazio{padding:36px 0;display:grid;gap:12px;justify-items:start}
+.vazio p{color:var(--fraca);max-width:46ch}
+
+/* ---- folha (detalhe, cadastro) ---- */
+.folha{width:100%;max-width:720px;height:100dvh;max-height:none;margin:0 auto;padding:0;border:0;background:var(--papel);color:var(--tinta);overflow-y:auto}
+.folha::backdrop,.perg::backdrop{background:rgb(6 22 27/.6)}
+.folha>header{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:6px;padding:calc(8px + env(safe-area-inset-top)) 16px 8px 6px;background:var(--papel)}
+.folha>header h2{flex:1;font-size:18px;overflow-wrap:anywhere}
+.voltar{border:0;background:none;padding:0 10px}
+.voltar svg{width:24px;height:24px;display:block}
+.corpo{padding:4px 16px calc(32px + env(safe-area-inset-bottom));display:grid;gap:20px}
+.fotog{width:100%;max-height:46vh;object-fit:contain;background:var(--folha)}
+.melhor{display:grid;gap:4px}
+.melhor strong{font-size:38px;line-height:1.05;letter-spacing:-.02em}
+.dados{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0}
+.dados dt{color:var(--fraca)}.dados dd{margin:0;overflow-wrap:anywhere}
+.oferta{display:grid;grid-template-columns:52px 1fr;gap:4px 12px;padding:12px 0;border-bottom:1.5px solid var(--traco)}
+.oferta img,.oferta .mini{width:52px;height:52px;object-fit:contain;grid-row:span 2;border-radius:4px;background:#fff}
+.oferta .t{font-size:15px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.oferta .v{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline}
+.oferta .v b{font-size:18px}
+.oferta .linha{grid-column:2}.oferta a.peq,.sug .perigo,.oferta .limpo{padding-inline:4px}
+.oferta a.peq{margin-right:10px}
+.oferta.minha{box-shadow:inset 5px 0 0 var(--luz-forte);padding-left:14px}
+.grafico{position:relative}
+.grafico svg{display:block;width:100%;height:170px;overflow:visible;touch-action:pan-y}
+.grafico text{fill:var(--fraca);stroke:none;font-size:13px}
+.grafico .grade{stroke:var(--traco);stroke-width:1}
+.grafico .serie{stroke:var(--acao);stroke-width:2}
+.grafico .ponto{fill:var(--acao);stroke:var(--papel);stroke-width:2}
+.grafico .meta{stroke:var(--fraca);stroke-width:1.5;stroke-dasharray:4 4}
+#dica{min-height:24px;font-size:15px}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px 8px 6px 0;border-bottom:1px solid var(--traco);font-size:15px}td:nth-child(2),th:nth-child(2){text-align:right}
+summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var(--acao);font-weight:500}
+
+/* ---- fotos e sugestões ---- */
+.acoesfoto{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+.ambiente{position:relative;line-height:0}
+.ambiente img{width:100%;display:block}
+.marca{position:absolute;border:3px solid var(--luz-forte);box-shadow:0 0 0 1px #12343b;pointer-events:none}
+.marca i{position:absolute;left:-3px;top:-3px;min-width:24px;height:24px;padding:0 6px;background:var(--luz-forte);color:#12343b;font:700 14px/24px "Schibsted Grotesk",system-ui;text-align:center}
+.sug{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;padding:14px 0;border-bottom:1.5px solid var(--traco)}
+.sug .n{width:28px;height:28px;background:var(--luz-forte);color:#12343b;font-weight:700;display:grid;place-items:center;font-size:15px}
+.sug .linha{grid-column:2;margin-top:8px}
+.analise{display:grid;grid-template-columns:88px 1fr;gap:14px;align-items:center;width:100%;min-height:96px;padding:10px 0;border:0;border-bottom:1.5px solid var(--traco);border-radius:0;background:none;text-align:left;font-weight:400}
+.analise img{width:88px;height:72px;object-fit:cover;border-radius:4px}
+
+/* ---- ajustes ---- */
+.sec{padding:20px 0;border-bottom:1.5px solid var(--traco);display:grid;gap:12px}
+.ed{display:grid;grid-template-columns:1fr 112px 44px;gap:8px}
+.ed.sem{grid-template-columns:1fr 44px}
+.ed button{padding:0;display:grid;place-items:center}.ed svg{width:20px;height:20px}
+
+/* ---- navegação ---- */
+.nav{position:fixed;inset:auto 0 0;z-index:6;display:grid;grid-template-columns:repeat(5,1fr);max-width:720px;margin:0 auto;background:var(--folha);border-top:3px solid var(--parede);padding-bottom:env(safe-area-inset-bottom)}
+.nav button{position:relative;display:grid;justify-items:center;align-content:center;gap:2px;min-height:var(--nav);padding:0;border:0;border-radius:0;background:none;font-size:13px;color:var(--fraca)}
+.nav svg{width:24px;height:24px}
+.nav [aria-current=page]{color:var(--tinta);font-weight:700}
+.nav [aria-current=page]::before{content:"";position:absolute;top:0;left:22%;right:22%;height:5px;background:var(--luz-forte)}
+.nav .mais{color:#12343b}
+.nav .mais svg{width:46px;height:46px;padding:9px;background:var(--luz-forte);border-radius:6px;stroke-width:2.4}
+.nav b{position:absolute;top:8px;left:calc(50% + 8px);min-width:20px;height:20px;padding:0 5px;background:var(--acao);color:var(--na-acao);font-size:13px;line-height:20px;border-radius:10px}
+.aviso{position:fixed;left:16px;right:16px;bottom:calc(var(--nav) + env(safe-area-inset-bottom) + 16px);z-index:20;max-width:520px;margin:0 auto;padding:13px 16px;background:var(--tinta);color:var(--papel);border-radius:6px}
+.perg{width:min(440px,calc(100% - 32px));padding:20px;border:0;border-radius:8px;background:var(--papel);color:var(--tinta)}
+.perg form{display:grid;gap:16px}
+
+/* ---- entrada ---- */
+.login{max-width:440px;margin:0 auto;padding:24px 20px;display:grid;gap:14px}
+.login h2{font-size:30px;line-height:1.12;letter-spacing:-.015em}
+.login p{color:var(--fraca)}
+.login-planta{display:grid;grid-template-columns:5fr 3fr;grid-template-rows:88px 64px;gap:6px;padding:6px;background:var(--parede);margin-bottom:10px}
+.login-planta i{background:var(--papel)}.login-planta i:nth-child(1){background:var(--luz-forte)}
+@media (min-width:640px){.planta{grid-auto-rows:104px}.acoesfoto{grid-template-columns:auto auto 1fr}}
+@media (prefers-reduced-motion:no-preference){.comodo{transition:background .3s}}

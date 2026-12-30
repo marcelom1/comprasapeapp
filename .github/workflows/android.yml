@@ -1,0 +1,54 @@
+name: Gerar APK Android
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Conferir se o código compila
+        working-directory: android
+        run: gradle compileReleaseJavaWithJavac processReleaseResources --no-daemon
+      - name: Chave de assinatura (Secrets)
+        id: chave
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning::O código compila, mas falta cadastrar os Secrets ANDROID_KEYSTORE_B64 e ANDROID_KEYSTORE_PASSWORD para gerar o APK (veja o README)."
+            exit 0
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/compras.keystore"
+          echo "tem=sim" >> "$GITHUB_OUTPUT"
+      - name: Compilar o APK
+        if: steps.chave.outputs.tem == 'sim'
+        working-directory: android
+        env:
+          KEYSTORE_FILE: ${{ runner.temp }}/compras.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: gradle assembleRelease --no-daemon
+      - name: Publicar o APK
+        if: steps.chave.outputs.tem == 'sim'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V="1.0.${{ github.run_number }}"
+          cp android/app/build/outputs/apk/release/app-release.apk ComprasDoApe.apk
+          gh release create "v$V" ComprasDoApe.apk \
+            --title "Compras do Apê Android $V" \
+            --notes "Baixe o ComprasDoApe.apk abaixo e instale no celular." --latest
