@@ -237,7 +237,7 @@ function telaLista() {
 // ---- fotos ----
 function telaFotos() {
   const an = Object.values(S.dados.analises).sort((a, b) => b.em.localeCompare(a.em)), sg = Object.values(S.dados.sugestoes);
-  $('#t-fotos').innerHTML = `<h2>Cadastrar por foto</h2><p class="nota" style="margin-top:6px">Mande a foto de um ambiente. A IA separa os itens, busca parecidos nas lojas e deixa tudo aqui. Só entra na sua lista o que você escolher.</p>
+  $('#t-fotos').innerHTML = `<h2>Cadastrar por foto</h2><p class="nota" style="margin-top:6px">Mande a foto de um ambiente ou o print de um produto numa loja. A IA separa os itens, busca parecidos nas lojas e deixa tudo aqui. Só entra na sua lista o que você escolher.</p>
     <div class="acoesfoto"><button class="pri" data-a="foto" data-c="1">Tirar foto</button><button data-a="foto">Escolher da galeria</button></div>
     ${chaveIA() || S.demo ? '' : '<p class="nota" style="margin-top:12px">Falta a chave grátis do Gemini para a IA ler as fotos. <a href="#" data-a="ir" data-t="ajustes">Cadastrar em Ajustes</a></p>'}
     <div class="bloco">${an.length ? `<h2>Suas fotos</h2><div>${an.map(a => { const n = sg.filter(s => s.analise === a.id).length; return `<button class="analise" data-a="analise" data-id="${esc(a.id)}"><img src="${esc(imgBoa(a.mini) || '')}" alt=""><span><b>${esc(a.comodo ? nomeDe(comodos(), a.comodo) : 'Ambiente')}</b><br><span class="nota">${n ? `${n} ${n === 1 ? 'item esperando' : 'itens esperando'} você decidir` : 'Tudo decidido'}</span></span></button>`; }).join('')}</div>` : ''}</div>`;
@@ -248,20 +248,30 @@ async function novaFoto(camera) {
   const img = await escolherFoto(camera); if (!img) return;
   const r = await perguntar('De qual cômodo é?', `<label>Cômodo<select name="c"><option value="">A IA decide item por item</option>${comodos().map(c => `<option value="${esc(c.id)}">${esc(c.nome)}</option>`).join('')}</select></label><p class="nota" style="margin-top:10px">A foto vai para o Gemini, do Google. No plano grátis o Google pode guardar e analisar o que recebe, então evite fotos com pessoas ou documentos.</p>`, 'Separar itens');
   if (!r) return;
-  const foto = grande(img), id = S.novoId();
-  abrirFolha('Lendo a foto', `<img class="fotog" src="${foto}" alt="Foto enviada"><p id="prog" role="status">A IA está separando os itens. Leva alguns segundos.</p>`, { trava: true });
+  lerFoto(grande(img), r.c || null);
+}
+async function lerFoto(foto, comodo) {
+  const id = S.novoId(), ctrl = new AbortController(), img = `<img class="fotog" src="${foto}" alt="Foto enviada">`;
+  abrirFolha('Lendo a foto', `${img}<p id="prog" role="status">A IA está separando os itens. Costuma levar alguns segundos, e no máximo 2 minutos.</p><div><button data-a="fechar">Cancelar</button></div>`, { fecha: () => ctrl.abort() });
+  const eu = folha;
   try {
-    const achados = await IA.separarItens(chaveIA(), foto, comodos(), tipos(), r.c || null);
-    if (!achados.length) throw new Error('A IA não achou nenhum item para comprar nesta foto. Tente outra, com o ambiente mais de perto.');
+    const achados = await IA.separarItens(chaveIA(), foto, comodos(), tipos(), comodo, ctrl.signal);
+    if (folha !== eu) return;                 // cancelou enquanto a IA lia
+    if (!achados.length) throw new Error('A IA não achou nenhum item para comprar nesta imagem.');
     const base = await abrirImg(foto);
     S.salvar('fotos', id, { img: foto }, true);
-    S.salvar('analises', id, { em: new Date().toISOString(), comodo: r.c || null, mini: reduzir(base, 240, .7), kb: kbDe(foto), por: S.quem() }, true);
+    S.salvar('analises', id, { em: new Date().toISOString(), comodo, mini: reduzir(base, 240, .7), kb: kbDe(foto), por: S.quem() }, true);
     achados.forEach((a, k) => {
       S.salvar('sugestoes', `${id}-${k}`, { ...a, analise: id, ordem: k + 1, mini: a.caixa ? reduzir(base, 240, .76, areaDoItem(a.caixa, base.naturalWidth, base.naturalHeight)) : null }, true);
     });
     abrirAnalise(id);
     if (podeBuscar()) buscarSugestoes(id);
-  } catch (e) { fecharFolha(); avisar(e.message); }
+  } catch (e) {
+    if (folha !== eu) return;
+    // o motivo fica na tela, com a foto pronta para tentar de novo
+    abrirFolha('Não consegui ler a foto', `${img}<p class="erro" role="alert">${esc(e.message)}</p><div class="linha"><button class="pri" data-a="lerDeNovo">Tentar de novo</button><button data-a="novo">Cadastrar pelo nome</button></div>`);
+    folha.denovo = () => lerFoto(foto, comodo);
+  }
 }
 /** Busca parecidos para cada item da foto. Poupa o Google Shopping: só usa se as outras acharem pouco. */
 async function buscarSugestoes(analise) {
@@ -552,7 +562,7 @@ const ACOES = {
   fotoItem: b => folha.foto(!!b.dataset.c),
   entender: b => comEspera(b, 'Entendendo', async () => { const f = $('#fi'), t = f.livre.value.trim(); if (!t) return f.livre.focus(); const r = await IA.entenderPedido(chaveIA(), t, comodos(), tipos()); for (const k of ['nome', 'termo', 'comodo', 'tipo', 'qtd']) if (r[k]) f[k].value = r[k]; if (r.alvo) f.alvo.value = String(r.alvo).replace('.', ','); }),
   apagarItem: async b => { const id = b.dataset.id; if (!await perguntar('Apagar este item?', '<p>O histórico de preços dele também some. Não dá para desfazer.</p>', 'Apagar')) return; fecharFolha(); for (const c of ['itens', 'ofertas', 'historico', 'fotos']) S.apagar(c, id); for (const a of Object.values(S.dados.avisos)) if (a.item === id) S.apagar('avisos', a.id); avisar('Item apagado.'); },
-  foto: b => novaFoto(!!b.dataset.c), analise: b => abrirAnalise(b.dataset.id),
+  foto: b => novaFoto(!!b.dataset.c), lerDeNovo: () => folha.denovo(), analise: b => abrirAnalise(b.dataset.id),
   aprovar: b => aprovar(b.dataset.id), descartar: b => S.apagar('sugestoes', b.dataset.id),
   verSug: b => { const s = S.dados.sugestoes[b.dataset.id]; abrirFolha(s.nome, `<p class="nota">São parecidos com o da foto, não necessariamente o mesmo modelo.</p><div>${s.ofertas.map((o, k) => ofertaHtml(o).replace('</span></article>', `<button class="peq" data-a="aprovarCom" data-id="${esc(s.id)}" data-k="${k}">Pôr na lista com esta</button></span></article>`)).join('')}</div>`, { volta: s.analise }); },
   aprovarCom: b => { const s = S.dados.sugestoes[b.dataset.id], a = s.analise; aprovar(s.id, s.ofertas[+b.dataset.k]); abrirAnalise(a); },

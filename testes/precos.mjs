@@ -6,7 +6,7 @@ import { buscaPreco, outroNome, avisoVale, numero, ofertaServe, filtrar, buscarO
 import { DIRETAS, acharLink, lerLink, lerPagina, ofertaVtex, ondeProcurar, robotsPermite } from '../js/lojas.js';
 import { BASICO, contaMudanca, etapaDe, jaCoberto, oQueConferir, textoLista } from '../js/plano.js';
 import { TIPOS, COMODOS } from '../js/config.js';
-import { extrairJson, compararFoto } from '../js/ia.js';
+import { extrairJson, compararFoto, perguntar, separarItens } from '../js/ia.js';
 import { passar, abrirBanco, paraFs, deFs, semanaPar } from '../robo/robo.mjs';
 
 const of = (titulo, preco, x = {}) => ({ fonte: 'google', id: titulo, titulo, preco, loja: 'Magalu', link: 'https://www.magazineluiza.com.br/x', ...x });
@@ -267,4 +267,23 @@ test('quanto guardar por mês, com margem e o que já tem', () => {
 });
 test('lista para mandar: nomes e quantidades, sem preço', () => {
   assert.equal(textoLista([['Cozinha', [{ nome: 'Copos', qtd: 6, melhor: { preco: 9 }, alvo: 50 }, { nome: 'Fogão', qtd: 1 }]]]), 'Lista do apê\n\n*Cozinha*\n- Copos (6)\n- Fogão');
+});
+test('foto: aceita produto solto ou lista dentro de outro campo, e guarda a marca e o modelo', async () => {
+  const antes = globalThis.fetch, um = { nome: 'Geladeira Brastemp 486L', termo: 'geladeira Brastemp BRO78AK', comodo: 'cozinha', tipo: 'eletro', caixa: [300, 300, 400, 600] };
+  try {
+    for (const v of [um, [um], { itens: [um] }, { items: [um] }]) {
+      globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(v) }] } }] }) });
+      const l = await separarItens('k', 'data:image/webp;base64,QUE=', COMODOS, TIPOS, null); assert.equal(l.length, 1); assert.equal(l[0].termo, um.termo); assert.equal(l[0].comodo, 'cozinha'); assert.deepEqual(l[0].caixa, um.caixa);
+    }
+  } finally { globalThis.fetch = antes; }
+  assert.ok(ofertaServe(um, of('Refrigerador Brastemp Frost Free Inverse 486 Litros Inox BRO78AK 220V', 6000)));
+});
+test('IA lenta: passa para o próximo modelo, respeita o prazo e para quando a pessoa cancela', async () => {
+  const antes = globalThis.fetch, vistos = [], trava = op => new Promise((_, nao) => { const f = () => nao(new Error('aborted')); op.signal.aborted ? f() : op.signal.addEventListener('abort', f); });
+  try {
+    globalThis.fetch = async (u, op) => { vistos.push(u); return vistos.length === 1 ? trava(op) : { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }] }) }; };
+    assert.deepEqual(await perguntar('k', [], { prazo: 6400 }), { ok: true }); assert.equal(vistos.length, 2);
+    globalThis.fetch = async (u, op) => trava(op); const t = Date.now(); await assert.rejects(perguntar('k', [], { prazo: 3200 }), /demorou demais/); assert.ok(Date.now() - t < 5000);
+    const c = new AbortController(); setTimeout(() => c.abort(), 50); const t2 = Date.now(); await assert.rejects(perguntar('k', [], { prazo: 60000, sinal: c.signal })); assert.ok(Date.now() - t2 < 1000, 'cancelar é na hora');
+  } finally { globalThis.fetch = antes; }
 });

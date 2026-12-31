@@ -23,6 +23,8 @@ await pg.addInitScript(() => {
 await pg.route('https://generativelanguage.googleapis.com/**', async r => {
   const t = r.request().postData() || '', foto = t.includes('inline_data');
   if (t.includes('Anúncio 0:')) { globalThis.comparou = (globalThis.comparou || 0) + 1; return r.fulfill({ json: { candidates: [{ content: { parts: [{ text: '{"notas":{"0":0,"1":2}}' }] } }] } }); }
+  if (foto && globalThis.modoFoto === 'vazia') return r.fulfill({ json: { candidates: [{ content: { parts: [{ text: '[]' }] } }] } });
+  if (foto && globalThis.modoFoto === 'lenta') return;
   if (foto) (globalThis.fotos ||= []).push(JSON.parse(t));
   const v = foto ? [{ nome: 'Espelho <b>redondo</b>', termo: 'espelho redondo preto', descricao: 'Moldura preta', quantidade: 1, comodo: 'inexistente', tipo: 'decoracao', caixa: [100, 100, 500, 500] }, { nome: 'Gabinete', termo: 'gabinete banheiro madeira', descricao: 'Duas gavetas', quantidade: 2, comodo: 'banheiro', tipo: 'xx', caixa: 'ruim' }]
     : t.includes('escreveu o que quer comprar') ? { nome: 'Geladeira inox', termo: 'geladeira inox', comodo: 'cozinha', tipo: 'eletro', alvo: 4000, quantidade: 1 } : t.includes('servem') ? { servem: [0, 1] } : { ok: true };
@@ -57,6 +59,10 @@ await pg.click('[data-a=comprei]'); await pg.fill('#perg [name=v]', '1.234,56');
 await pg.click('[data-a=fechar]');
 // foto: separa, busca parecidos e só entra na lista o que for aprovado
 await pg.click('#nav [data-t=fotos]'); const [esc] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('[data-a=foto]:not([data-c])')]); await esc.setFiles(raiz + 'icon-512.png');
+// a IA não acha nada: o motivo fica na tela, e dá para tentar de novo com a mesma foto; se demora, dá para cancelar
+globalThis.modoFoto = 'vazia'; await pg.click('#pOk'); await pg.waitForSelector('[data-a=lerDeNovo]'); assert.match(await pg.textContent('#folha .erro'), /não achou nenhum item/); assert.ok(await pg.isVisible('#folha .fotog'));
+globalThis.modoFoto = 'lenta'; await pg.click('[data-a=lerDeNovo]'); await pg.waitForSelector('#prog'); await pg.click('#folha .corpo [data-a=fechar]'); await pg.waitForTimeout(300); assert.ok(!await pg.evaluate(() => document.querySelector('#folha').open), 'cancelar fecha e nada volta a abrir'); assert.equal(Object.keys(await doc('sugestoes')).length, 0);
+globalThis.modoFoto = ''; { const [e2] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('[data-a=foto]:not([data-c])')]); await e2.setFiles(raiz + 'icon-512.png'); }
 await pg.click('#pOk'); await pg.waitForSelector('.sug'); assert.equal(await pg.locator('.sug').count(), 2); assert.equal(await pg.locator('.marca').count(), 1); assert.equal(await pg.locator('.sug h3 b').count(), 0, 'o texto da IA não vira HTML');
 await ate(() => Object.values(globalThis.__docs.sugestoes).every(s => s.ofertas?.length), 'buscar parecidos'); assert.equal(Object.keys(await doc('itens')).length, 1, 'nada entra na lista sozinho');
 assert.ok(globalThis.fotos[0].contents[0].parts[0].inline_data.data.length > 1000);
