@@ -2,11 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { termoDoTitulo, outraMedida, comReferencia, ignorada, porEmbalagem, vezes, buscaPreco, outroNome, temModelo, avisoVale, numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, compararCom, fontesProntas, resumirErros } from '../js/precos.js';
+import { daEscolha, termoDoTitulo, outraMedida, comReferencia, ignorada, porEmbalagem, vezes, buscaPreco, outroNome, temModelo, avisoVale, numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, compararCom, fontesProntas, resumirErros } from '../js/precos.js';
 import { DIRETAS, acharLink, lerLink, lerPagina, ofertaVtex, ondeProcurar, robotsPermite } from '../js/lojas.js';
 import { BASICO, contaMudanca, etapaDe, jaCoberto, oQueConferir, textoLista, assinatura, paresDe, repetidosParaDecidir } from '../js/plano.js';
 import { TIPOS, COMODOS } from '../js/config.js';
-import { conferirOfertas, extrairJson, compararFoto, perguntar, separarItens, acharRepetidos } from '../js/ia.js';
+import { escolherMelhores, conferirOfertas, extrairJson, compararFoto, perguntar, separarItens, acharRepetidos } from '../js/ia.js';
 import { passar, abrirBanco, paraFs, deFs, semanaPar } from '../robo/robo.mjs';
 
 const of = (titulo, preco, x = {}) => ({ fonte: 'google', id: titulo, titulo, preco, loja: 'Magalu', link: 'https://www.magazineluiza.com.br/x', ...x });
@@ -341,4 +341,23 @@ test('ignorar e referência valem na busca, na gravação e no que sobrou das lo
 test('a IA recebe a referência e o que já foi recusado', async () => {
   const real = globalThis.fetch; let corpo = ''; globalThis.fetch = async (u, op) => { corpo = op.body; return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: '{"servem":[1]}' }] } }] }) }; };
   try { const l = [{ titulo: 'A', preco: 1 }, { titulo: 'B', preco: 2 }]; assert.deepEqual((await conferirOfertas('k', { nome: 'Varal', modelo: { titulo: 'Varal Slim' }, ignoradas: [{ titulo: 'Varal de teto' }] }, l)).map(x => x.titulo), ['B']); assert.match(corpo, /Varal Slim/); assert.match(corpo, /Varal de teto/); } finally { globalThis.fetch = real; }
+});
+test('escolhas da IA: só o produto indicado, e uma busca do Google por item', async () => {
+  const e = { nome: 'Geladeira Brastemp BRO78AK', marca: 'Brastemp', modelo: 'BRO78AK', termo: 'geladeira Brastemp BRO78AK' };
+  for (const [t, r] of [['Geladeira Brastemp Inverse BRO78AKANA 486L', true], ['Geladeira Brastemp BRO 78 AK', true], ['Geladeira Brastemp BRM56', false], ['Geladeira Consul BRO78AK', false]]) assert.equal(daEscolha(e, { titulo: t }), r, t);
+  assert.ok(!daEscolha({ nome: 'Fogão 4 bocas', termo: 'fogão 4 bocas' }, { titulo: 'Fogão 5 bocas' }));
+  const qs = []; const http = async ({ url }) => { const u = new URL(url); if (u.hostname !== 'serpapi.com') { const q = decodeURIComponent(u.search); if (u.hostname === 'www.americanas.com.br') qs.push(q); return { status: 200, texto: '[]' }; } qs.push('g:' + u.searchParams.get('q')); return { status: 200, texto: JSON.stringify({ shopping_results: [['1', 'Geladeira Brastemp BRO78AK Inox', 5000], ['2', 'Geladeira Brastemp BRM56', 3000]].map(([id, title, p]) => ({ product_id: id, title, extracted_price: p, price: 'R$ ' + p, source: 'Loja', link: 'https://l.com.br/' + id })) }) }; };
+  const item = { id: 'i', nome: 'Geladeira', termo: 'geladeira', temFoto: true, mini: 'data:x', escolhas: { lista: [e, { nome: 'Geladeira Consul CRM50', marca: 'Consul', modelo: 'CRM50', termo: 'geladeira Consul CRM50' }] } };
+  const b = comReferencia(item); assert.equal(b.temFoto, false); assert.equal(b.mini, null);
+  const r = await buscarOfertas(b, { serpapi: 'k' }, { http, diretas: true, segunda: true }); assert.equal(r.google, 1); assert.deepEqual(qs.filter(q => q.startsWith('g:')), ['g:geladeira Brastemp BRO78AK']); assert.ok(qs.some(q => /CRM50/.test(q))); assert.deepEqual(r.ofertas.map(o => [o.id, o.e]), [['1', 0]]);
+  assert.equal(consolidar(item, null, r, '2027-01-04').item.melhor.preco, 5000);
+});
+test('a IA explica a escolha sem inventar preço, e resposta torta não quebra', async () => {
+  const real = globalThis.fetch; let resp, corpo = ''; globalThis.fetch = async (u, op) => { corpo = op.body; return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(resp) }] } }] }) }; };
+  try {
+    resp = { resumo: 'Veja o tamanho. Custa R$ 100.', produtos: [{ nome: 'Varal Mor', marca: 'null', modelo: null, termo: 'varal de chão', porque: 'É firme. Sai por R$ 99.', atencao: 'nenhum', anuncio: 0 }, { nome: 'Repetido', termo: 'Varal de Chão', porque: 'x' }, { nome: 'Sem motivo', termo: 'z' }, null] };
+    const r = await escolherMelhores('k', { nome: 'Varal' }, [{ fonte: 'ml', id: 'a', titulo: 'Varal A', loja: 'L', preco: 99 }], { peso: 'qualidade', pedido: 'cabe em 60 cm' });
+    assert.equal(r.resumo, 'Veja o tamanho.'); assert.equal(r.lista.length, 1); assert.equal(r.lista[0].porque, 'É firme.'); assert.equal(r.lista[0].marca, null); assert.equal(r.lista[0].atencao, null); assert.equal(r.lista[0].ref.id, 'a'); assert.match(corpo, /durabilidade/); assert.match(corpo, /cabe em 60 cm/);
+    for (resp of [{}, { produtos: 'x' }, []]) await assert.rejects(escolherMelhores('k', { nome: 'V' }, []), /não conseguiu indicar/);
+  } finally { globalThis.fetch = real; }
 });

@@ -66,7 +66,7 @@ const PROCURAR = [
   { nome: 'Leroy Merlin', url: t => `https://www.leroymerlin.com.br/search?term=${q(t)}` },
 ];
 export function ondeProcurar(item) {
-  const t = String(item.modelo?.termo || item.termo || item.nome || '').replace(/[/\\?#%]+/g, ' ').replace(/\s+/g, ' ').trim(), s = semAcento(t);
+  const t = String(item.modelo?.termo || item.escolhas?.lista?.[0]?.termo || item.termo || item.nome || '').replace(/[/\\?#%]+/g, ' ').replace(/\s+/g, ' ').trim(), s = semAcento(t);
   return t ? PROCURAR.filter(l => (!l.so || l.so.test(s)) && !l.fora?.test(s)).map(l => ({ nome: l.nome, url: l.url(t) })) : [];
 }
 

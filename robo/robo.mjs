@@ -58,7 +58,7 @@ export async function passar(banco, { hoje, espera = 1200, rede = http, conferir
   const outras = prontas.filter(f => f !== 'google'), respondeu = new Set(), porLoja = {};
   let comFoto = 0, notas = 0, fora = 0, feitos = 0, quedas = 0, google = 0, semResposta = 0; const erros = {};
   for (const [n, original] of itens.entries()) {
-    const item = comReferencia(original);                // com anúncio de referência, a busca é por produtos iguais a ele
+    const item = comReferencia(original);                // com anúncio de referência ou escolhas da IA, a busca é só por eles
     const fontes = prontas.filter(f => f !== 'google' || ((comGoogle || (outras.some(o => erros[o]) && !outras.some(o => respondeu.has(o)))) && google < MAX_GOOGLE));   // se as outras lojas falham, o Google cobre
     try {
       let res = await buscarOfertas(item, chaves, { http: rede, fontes, diretas: true, segunda: google < COM_SEGUNDA }); google += res.google;

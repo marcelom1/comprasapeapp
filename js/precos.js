@@ -110,7 +110,7 @@ const hostDe = u => { try { return new URL(u).hostname; } catch { return ''; } }
 /** Tira as que não servem, as repetidas e os preços muito abaixo do normal (quase sempre peça ou erro). */
 export function filtrar(item, lista) {
   const vistos = new Set();
-  let r = lista.filter(o => mesma(o, item.modelo) ? o.preco > 0 && /^https:\/\//.test(o.link || '') : !ignorada(item, o) && ofertaServe(item, o) && !(item.modelo && outraMedida(item.modelo.titulo, o.titulo))).filter(o => {
+  let r = lista.filter(o => mesma(o, item.modelo) ? o.preco > 0 && /^https:\/\//.test(o.link || '') : !ignorada(item, o) && ofertaServe(item, o) && !(item.escolha && !daEscolha(item.escolha, o)) && !(item.modelo && outraMedida(item.modelo.titulo, o.titulo))).filter(o => {
     const k = o.fonte + '|' + (o.id || o.link); if (vistos.has(k)) return false; vistos.add(k); return true;
   }).sort((a, b) => a.preco - b.preco);
   if (r.length >= 5) { const meio = r[Math.floor(r.length / 2)].preco; r = r.filter(o => o.preco >= meio * 0.35 || mesma(o, item.escolhida) || mesma(o, item.modelo)); }
@@ -134,8 +134,16 @@ export function termoDoTitulo(titulo, nome = '') {
 }
 /** O item como a busca deve ver: com referência, valem o nome e a foto do anúncio que a pessoa escolheu. */
 export function comReferencia(item) {
+  if (item.escolhas) return { ...item, temFoto: false, mini: null };       // a foto era do pedido antigo, não destes produtos
   const m = item.modelo; if (!m) return item;
   return { ...item, termo: m.termo, escolhida: item.escolhida || m, ...(m.img ? { mini: m.img, temFoto: false } : {}) };
+}
+/** O anúncio é mesmo o produto que a IA indicou? Com marca e modelo, os dois precisam aparecer no título. */
+export function daEscolha(e, o) {
+  const junto = s => semAcento(s).replace(/[^a-z0-9]/g, ''), t = new Set(semAcento(o.titulo).match(/[a-z0-9]+/g) || []);
+  if (e.marca && !(semAcento(e.marca).match(/[a-z0-9]+/g) || []).every(p => t.has(p))) return false;
+  const m = junto(e.modelo || ''); if (m && !(m.length > 3 ? junto(o.titulo).includes(m) : t.has(m))) return false;
+  return !outraMedida(`${e.nome} ${e.termo}`, o.titulo);
 }
 const UNIDADES = [['l', /^(l|lts?|litros?)$/], ['ml', /^ml$/], ['w', /^(w|watts?)$/], ['bocas', /^bocas?$/], ['portas', /^portas?$/], ['gavetas', /^gavetas?$/], ['lugares', /^lugares?$/], ['fios', /^fios$/], ['pol', /^(pol|polegadas?)$/], ['un', /^(pecas?|pcs?|unidades?|un)$/]];
 /** Medidas escritas no título: "Panela 4,5L 1500W" => { ml: [4500], w: [1500] }. */
@@ -250,6 +258,7 @@ const BUSCAR = { ml: buscarML, shopee: buscarShopee, google: buscarGoogle };
  * @returns {{ofertas: Array, ok: string[], erros: Object}}  ok = fontes que responderam; erros = {fonte: motivo}
  */
 export async function buscarOfertas(item, chaves, { http, fontes, diretas = false, segunda = false } = {}) {
+  if (item.escolhas?.lista?.length) return buscarEscolhas(item, chaves, { http, fontes, diretas });
   const usar = fontesProntas(chaves, { diretas }).filter(f => !fontes || fontes.includes(f));
   let google = 0; const ok = [], erros = {}, faltou = [], links = diretas ? item.links || [] : [];
   const listas = await Promise.all(usar.map(async f => {
@@ -310,6 +319,18 @@ export async function compararCom(item, res, antes, foto, f) {
 }
 
 /** Junta as lojas que falharam pelo mesmo motivo: "Brastemp e Consul: não respondeu". */
+/** Uma busca por produto indicado pela IA, um de cada vez. O Google Shopping entra só no primeiro, para gastar uma busca por item como sempre. */
+async function buscarEscolhas(item, chaves, op) {
+  const { escolhas, ...base } = item, ok = new Set(), erros = {}, faltou = [], vistos = new Set(), ofertas = []; let google = 0;
+  const todas = fontesProntas(chaves, op).filter(f => !op.fontes || op.fontes.includes(f)), sem = todas.filter(f => f !== 'google');
+  for (const [n, e] of escolhas.lista.entries()) {
+    const r = await buscarOfertas({ ...base, termo: e.termo, escolha: e, modelo: e.ref || null, escolhida: item.escolhida || e.ref || null, links: n ? [] : item.links }, chaves, { ...op, fontes: n ? sem : todas });
+    r.ok.forEach(f => ok.add(f)); Object.assign(erros, r.erros); faltou.push(...r.faltou); google += r.google;
+    for (const o of r.ofertas) { const k = o.fonte + '|' + o.id; if (!vistos.has(k)) { vistos.add(k); ofertas.push(o.fonte === 'link' ? o : { ...o, e: n }); } }
+  }
+  for (const f of ok) if (f !== 'link') delete erros[f];
+  return { ofertas: ofertas.sort((a, b) => a.preco - b.preco), ok: [...ok], erros, faltou, google };
+}
 export function resumirErros(erros) {
   const g = new Map(); for (const [f, m] of Object.entries(erros || {})) if (m) g.set(m, [...(g.get(m) || []), f]);
   return [...g].map(([m, fs]) => `${fs.map(f => FONTES[f] || f).join(', ').replace(/, ([^,]*)$/, ' e $1')}: ${m}`);
