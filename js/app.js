@@ -468,7 +468,7 @@ window.onAndroidBack = () => { if ($('#perg').open) { $('#perg').close(); return
 
 // ================= ações =================
 const ACOES = {
-  entrar: b => comEspera(b, 'Abrindo o Google', async () => { $('#loginMsg').textContent = ''; try { await S.entrar(); } catch (e) { if (!/cancelado/.test(e.message)) $('#loginMsg').textContent = 'Não deu para entrar: ' + e.message; } }),
+  entrar: b => comEspera(b, 'Abrindo o Google', async () => { $('#loginMsg').textContent = ''; try { await S.entrar(); } catch (e) { $('#loginMsg').textContent = erroLogin(e.message); } }),
   demo: async () => S.entrarDemo((await import('./demo.js')).criar(hoje())),
   ir: b => ir(b.dataset.t), novo: () => abrirForm(), fechar: () => fecharFolha(),
   comodo: b => { filtro = { ...filtro, por: 'comodo', valor: b.dataset.id, status: 'falta', busca: '' }; if ($('#busca')) $('#busca').value = ''; ir('lista'); },
@@ -497,6 +497,14 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-a]')
 document.addEventListener('input', e => { if (e.target.id === 'busca') { filtro.busca = e.target.value; telaLista(); } });
 $('#folha').addEventListener('cancel', e => { e.preventDefault(); if (!folha?.trava) fecharFolha(); });
 
+/** O Google também chama de "cancelado" quando ele mesmo recusa o login: nunca esconder, e mostrar o motivo quando vier. */
+function erroLogin(m = '') {
+  const det = m.replace(/^cancelado:?\s*/, '');
+  if (/^cancelado/.test(m)) return 'O Google fechou a janela sem concluir o login. Se não foi você que cancelou, tente de novo.' + (det ? ` Detalhe: ${det}` : '');
+  if (/NO_CREDENTIAL/.test(m)) return 'O Google não encontrou uma conta neste celular. Confira em Configurações, Contas, e tente de novo.';
+  if (/PROVIDER_CONFIGURATION/.test(m)) return 'Atualize o Google Play Services na Play Store e tente de novo.';
+  return 'Não deu para entrar: ' + m;
+}
 function mostrarLogin(msg = '') { fecharFolha(); $('#app').hidden = $('#nav').hidden = true; $('#login').hidden = false; $('#situacao').textContent = ''; $('#loginMsg').textContent = msg; }
 S.ligar({ mudou: desenhar, saiu: () => mostrarLogin($('#loginMsg').textContent), erro: (login, msg) => login ? mostrarLogin(login) : avisar(msg) });
 if (new URLSearchParams(location.search).has('demo')) ACOES.demo(); else S.iniciar().catch(e => { console.error(e); mostrarLogin('Não consegui abrir os dados. Confira a internet e abra de novo.'); });

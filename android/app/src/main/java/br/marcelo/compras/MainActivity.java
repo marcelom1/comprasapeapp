@@ -265,10 +265,10 @@ public class MainActivity extends Activity {
                     }
                     @Override public void onError(androidx.credentials.exceptions.GetCredentialException e) {
                         boolean cancel = e instanceof androidx.credentials.exceptions.GetCredentialCancellationException;
-                        googleResult(null, cancel ? "cancelado" : (e.getType() + ": " + e.getMessage()));
+                        googleResult(null, cancel ? "cancelado: " + e.getMessage() : (e.getType() + ": " + e.getMessage()));
                     }
                 });
-            } catch (Exception e) { googleResult(null, e.toString()); }
+            } catch (Throwable e) { googleResult(null, e.toString()); }
         });
     }
     private void googleResult(String token, String err) {

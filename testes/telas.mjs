@@ -32,7 +32,13 @@ await pg.route('https://img.lojaboa.com.br/**', r => r.fulfill({ contentType: 'i
 await pg.route('https://api.github.com/**', r => r.fulfill({ status: 404, json: {} }));
 const doc = (c, id) => pg.evaluate(([c, id]) => id ? globalThis.__docs[c]?.[id] : globalThis.__docs[c] || {}, [c, id]), ate = (f, m) => pg.waitForFunction(f, null, { timeout: 8000 }).catch(() => { throw new Error('não aconteceu: ' + m); });
 
-await pg.goto(url); await pg.click('[data-a=entrar]'); await pg.waitForSelector('.planta');
+await pg.goto(url);
+// login recusado: o motivo aparece, nunca em silêncio
+for (const [err, re] of [['cancelado', /fechou a janela/], ['cancelado: [16] Account reauth failed', /Detalhe: \[16\]/], ['x.TYPE_NO_CREDENTIAL: x', /não encontrou uma conta/], ['outro erro', /Não deu para entrar: outro erro/]]) {
+  await pg.evaluate(m => { Android.__login ??= Android.googleSignIn; Android.googleSignIn = () => setTimeout(() => onGoogleToken(null, m), 5); document.querySelector('#loginMsg').textContent = ''; }, err);
+  await pg.click('[data-a=entrar]'); await pg.waitForFunction(() => document.querySelector('#loginMsg').textContent); assert.match(await pg.textContent('#loginMsg'), re);
+}
+await pg.evaluate(() => { Android.googleSignIn = Android.__login; }); await pg.click('[data-a=entrar]'); await pg.waitForSelector('.planta');
 // chaves
 await pg.click('#nav [data-t=ajustes]'); await pg.fill('[name=gemini]', 'AIza-chave-de-teste-1234567890'); await pg.click('#fIA .pri'); await ate(() => localStorage.getItem('compras-gemini'), 'salvar a chave');
 assert.equal((await doc('config', 'chaves')).gemini, null, 'sem marcar a opção, a chave da IA não vai para o banco');
