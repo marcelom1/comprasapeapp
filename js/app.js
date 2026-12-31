@@ -89,6 +89,12 @@ function reduzir(img, lado, q, corte) {
 /** Cada documento do Firestore aceita até 1 MiB: diminui até caber com folga. */
 function grande(img) { for (const [l, q] of [[1400, .8], [1200, .72], [1000, .65], [800, .6]]) { const d = reduzir(img, l, q); if (d.length < 700000) return d; } return reduzir(img, 600, .5); }
 const quadrado = img => { const w = img.naturalWidth, h = img.naturalHeight, l = Math.min(w, h); return reduzir(img, 160, .7, [(w - l) / 2, (h - l) / 2, l, l]); };
+/** Quadrado em volta do item, com um pouco do ambiente: item alto aparece inteiro e item pequeno não fica borrado. */
+function areaDoItem([y1, x1, y2, x2], W, H) {
+  const x = x1 / 1000 * W, y = y1 / 1000 * H, w = (x2 - x1) / 1000 * W, h = (y2 - y1) / 1000 * H, menor = Math.min(W, H);
+  const l = Math.min(menor, Math.max(Math.max(w, h) * 1.12, menor * .18)), cabe = (c, max) => Math.max(0, Math.min(max - l, c - l / 2));
+  return [cabe(x + w / 2, W), cabe(y + h / 2, H), l, l];
+}
 function escolherFoto(camera) {
   return new Promise(ok => {
     const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; if (camera) i.setAttribute('capture', 'environment');
@@ -178,8 +184,7 @@ async function novaFoto(camera) {
     S.salvar('fotos', id, { img: foto }, true);
     S.salvar('analises', id, { em: new Date().toISOString(), comodo: r.c || null, mini: reduzir(base, 240, .7), por: S.quem() }, true);
     achados.forEach((a, k) => {
-      const [y1, x1, y2, x2] = a.caixa || [0, 0, 1000, 1000], W = base.naturalWidth, H = base.naturalHeight;
-      S.salvar('sugestoes', `${id}-${k}`, { ...a, analise: id, ordem: k + 1, mini: a.caixa ? reduzir(base, 160, .72, [x1 / 1000 * W, y1 / 1000 * H, (x2 - x1) / 1000 * W, (y2 - y1) / 1000 * H]) : null }, true);
+      S.salvar('sugestoes', `${id}-${k}`, { ...a, analise: id, ordem: k + 1, mini: a.caixa ? reduzir(base, 240, .76, areaDoItem(a.caixa, base.naturalWidth, base.naturalHeight)) : null }, true);
     });
     abrirAnalise(id);
     if (P.temChaves(chaves())) buscarSugestoes(id);

@@ -104,3 +104,8 @@ test('Mercado Livre: mostra o motivo da recusa', async () => {
   assert.match(await erro(403, '{"message":"blocked","code":"PA_X"}'), /recusou o acesso: blocked \(PA_X\)/);
   assert.match(await erro(403, '<html>'), /recusou o acesso \(403\)/); assert.equal(await erro(503, ''), 'fora do ar');
 });
+test('outras lojas: troca o endereço pelo nome da loja', async () => {
+  const nomes = ['shopee.com.br', 'Shopee', 'Amazon.com.br', 'www.leroymerlin.com.br'];
+  const r = await buscarOfertas({ nome: 'Lixeira' }, { serpapi: 'x' }, { http: async () => ({ status: 200, texto: JSON.stringify({ shopping_results: nomes.map((source, i) => ({ title: 'Lixeira inox', product_id: 'p' + i, source, extracted_price: 100 + i, link: 'https://x.com.br/' + i })) }) }) });
+  assert.deepEqual(r.ofertas.map(o => o.loja), ['Shopee', 'Shopee', 'Amazon.com.br', 'Leroy Merlin']);
+});

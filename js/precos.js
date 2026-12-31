@@ -156,6 +156,8 @@ async function buscarShopee(item, c, http) {
   }));
 }
 
+/** O Google às vezes mostra o endereço no lugar do nome: "shopee.com.br" vira "Shopee". */
+const nomeLoja = n => ({ shopee: 'Shopee', mercadolivre: 'Mercado Livre', magazineluiza: 'Magalu', magalu: 'Magalu', leroymerlin: 'Leroy Merlin', casasbahia: 'Casas Bahia', madeiramadeira: 'MadeiraMadeira' })[(/^(?:www\.)?([a-z]+)\.com\.br$/i.exec(n || '')?.[1] || '').toLowerCase()] || n || 'Loja';
 async function buscarGoogle(item, c, http) {
   const r = await http({ url: 'https://serpapi.com/search.json?' + new URLSearchParams({ engine: 'google_shopping', q: item.termo || item.nome, gl: 'br', hl: 'pt-br', google_domain: 'google.com.br', location: 'Brazil', api_key: c.serpapi }) });
   const j = lerJson(r);
@@ -164,7 +166,7 @@ async function buscarGoogle(item, c, http) {
   if (r.status !== 200) throw new ErroFonte(`respondeu com erro ${r.status}`);
   return (j.shopping_results || []).filter(x => !x.second_hand_condition && (!x.price || /R\$/.test(x.price))).map(x => ({
     fonte: 'google', id: String(x.product_id || x.link || x.product_link || x.title), titulo: x.title,
-    preco: numero(x.extracted_price ?? x.price), loja: x.source || 'Loja', link: seguro(x.link || x.product_link), img: seguro(x.thumbnail),
+    preco: numero(x.extracted_price ?? x.price), loja: nomeLoja(x.source), link: seguro(x.link || x.product_link), img: seguro(x.thumbnail),
     frete: /gr[aá]tis/i.test(x.delivery || '') ? 'gratis' : null,
   }));
 }
