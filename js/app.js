@@ -2,7 +2,7 @@ import * as S from './store.js';
 import * as P from './precos.js';
 import { ondeProcurar } from './lojas.js';
 import * as IA from './ia.js';
-import { ETAPAS, BASICO, etapaDe, jaCoberto, oQueConferir, contaMudanca, textoLista } from './plano.js';
+import { ETAPAS, BASICO, etapaDe, jaCoberto, oQueConferir, contaMudanca, textoLista, assinatura, paresDe, repetidosParaDecidir } from './plano.js';
 import { COMODOS, TIPOS, REPO } from './config.js';
 
 const $ = s => document.querySelector(s);
@@ -153,6 +153,7 @@ function desenhar() {
   ({ inicio: telaInicio, lista: telaLista, fotos: telaFotos, ajustes: telaAjustes })[tela]();
   if (folha?.redesenha) folha.redesenha();
   if (!retomou) setTimeout(retomar, 0);
+  agendarRepetidos();
   if (!olhouLink || recebido) { olhouLink = true; setTimeout(window.onCompartilhado, 0); }
 }
 function ir(t) { tela = t; desenhar(); scrollTo(0, 0); }
@@ -177,6 +178,7 @@ function telaInicio() {
   const quedas = Object.values(S.dados.avisos).filter(a => S.dados.itens[a.item] && !comprado(S.dados.itens[a.item]) && P.avisoVale(a, S.dados.itens[a.item], hoje())).sort((a, b) => b.em.localeCompare(a.em)).slice(0, 6);
   $('#t-inicio').innerHTML = `<div class="resumo"><h2>${titulo}</h2>${sub ? `<p>${sub}</p>` : ''}</div>
     <div class="planta">${planta}</div>
+    ${faixaRepetidos()}
     ${l.length ? etapasHtml(l) : ''}
     ${velho ? `<div class="bloco"><div class="faixa"><p>Os preços têm ${velho} dias.${rob?.erro ? ' ' + esc(rob.erro) : ''}</p><button class="peq" data-a="todos">Atualizar agora</button></div></div>` : ''}
     ${quedas.length ? `<div class="bloco"><h2>Preços que caíram</h2><div>${quedas.map(a => { const i = S.dados.itens[a.item]; return `<button class="item" data-a="abrir" data-id="${esc(i.id)}">${mini(i)}<span><span class="nome">${esc(i.nome)}</span><span class="det">${esc(i.melhor.loja)}, em ${dataBR(a.em)}${a.alvo ? '. Chegou no seu preço' : ''}</span></span><span class="preco num">${preco(i.melhor.preco)}<small class="desceu">era ${preco(a.de)}</small></span></button>`; }).join('')}</div></div>` : ''}
@@ -207,6 +209,44 @@ async function planejar() {
   const r = await perguntar('Até a mudança', `<div class="pilha"><label>Data da mudança<input name="data" type="date" value="${esc(p.data)}"></label><label>Quanto já têm guardado para isso<input name="guardado" inputmode="decimal" value="${p.guardado ? String(p.guardado).replace('.', ',') : ''}" placeholder="R$"></label>
     <label>Margem para frete e instalação<select name="margem">${[0, 10, 15, 20].map(x => `<option value="${x}" ${x === m ? 'selected' : ''}>${x ? x + '%' : 'Sem margem'}</option>`).join('')}</select></label><p class="nota">A conta usa só os itens da etapa Para mudar. Conforme forem comprando, atualizem o valor guardado.</p></div>`, 'Salvar');
   if (r) S.salvar('config', 'geral', { plano: { data: /^\d{4}-\d\d-\d\d$/.test(r.data) ? r.data : null, guardado: P.numero(r.guardado) || 0, margem: +r.margem } });
+}
+
+// ---- itens repetidos: a IA aponta e explica, a pessoa decide ----
+const geral = () => S.dados.config.geral || {};
+const repetidos = () => repetidosParaDecidir(geral().repetidos?.grupos, itens(), geral().mantidos);
+function faixaRepetidos() {
+  const n = repetidos().length; if (!n) return '';
+  return `<div class="faixa" style="margin-top:16px"><p>${n === 1 ? 'Há uma possível repetição na lista.' : `Há ${n} possíveis repetições na lista.`}</p><button class="peq" data-a="verRepetidos">Conferir</button></div>`;
+}
+async function procurarRepetidos() {
+  const l = itens(), marca = assinatura(l), antes = repetidos().length;
+  const grupos = l.length > 1 ? await IA.acharRepetidos(chaveIA(), l, comodos()) : [];
+  S.salvar('config', 'geral', { repetidos: { assinatura: marca, grupos, em: hoje() } });
+  return repetidos().length - antes;
+}
+/** Confere sozinho quando a lista muda, depois de alguns segundos parada. Se falhar, só tenta de novo na próxima mudança. */
+let conferida = null, relogio = 0;
+function agendarRepetidos() {
+  if (S.demo || !chaveIA()) return;
+  const m = assinatura(itens()); if (m === conferida || m === geral().repetidos?.assinatura) return;
+  conferida = m; clearTimeout(relogio);
+  relogio = setTimeout(async () => {
+    if (assinatura(itens()) !== m || $('#app').hidden) return;
+    try { if (await procurarRepetidos() > 0) { avisar('Há itens que parecem repetidos. Confira na Planta ou na Lista.'); desenhar(); } } catch (e) { console.warn('repetidos:', e.message); }
+  }, 8000);
+}
+function abrirRepetidos() {
+  const corpo = () => {
+    const l = repetidos();
+    return l.length ? `<p class="nota">Nada sai da lista sem vocês decidirem. O que escolherem manter não volta a aparecer aqui.</p>${l.map(g => `<section class="rep"><h2>${g.tipo === 'repetido' ? 'Parece o mesmo item' : 'Talvez não precisem de todos'}</h2>${g.motivo ? `<p class="nota">${esc(g.motivo)}</p>` : ''}
+      ${g.ids.map(id => { const i = S.dados.itens[id], v = comprado(i) ? null : unitario(i); return `<div class="repi">${mini(i)}<span><span class="nome">${esc(i.nome)}${i.qtd > 1 ? ` (${i.qtd})` : ''}</span><span class="det">${esc([nomeDe(comodos(), i.comodo), tenho(i) ? 'já temos' : comprado(i) ? 'comprado' : v != null ? preco(v) : 'sem preço'].join(', '))}</span></span><button class="peq perigo" data-a="tirarRepetido" data-id="${esc(id)}" aria-label="Tirar ${esc(i.nome)} da lista">Tirar</button></div>`; }).join('')}
+      <div><button data-a="manterRepetidos" data-ids="${esc(g.ids.join(' '))}">Manter ${g.ids.length === 2 ? 'os dois' : 'todos'}</button></div></section>`).join('')}` : '<p>Tudo decidido. Não há mais repetições para conferir.</p><div><button data-a="fechar">Fechar</button></div>';
+  };
+  abrirFolha('Itens repetidos', corpo(), { redesenha: () => { $('.corpo').innerHTML = corpo(); } });
+}
+function apagarDeVez(id) {
+  for (const c of ['itens', 'ofertas', 'historico', 'fotos']) S.apagar(c, id);
+  for (const a of Object.values(S.dados.avisos)) if (a.item === id) S.apagar('avisos', a.id);
 }
 
 // ---- lista básica: a pessoa marca o que falta e o que já tem ----
@@ -251,8 +291,8 @@ function telaLista() {
   const q = P.semAcento(filtro.busca);
   const l = itens().filter(i => (filtro.status === 'comprado') === comprado(i) && (!filtro.valor || campo(i) === filtro.valor) && (!q || P.semAcento([i.nome, i.obs, i.termo].join(' ')).includes(q)));
   const grupos = [...ops.map(o => [o.nome, l.filter(i => campo(i) === o.id)]), ['Sem lugar', l.filter(i => !ops.some(o => o.id === campo(i)))]].filter(g => g[1].length);
-  $('#lst').innerHTML = grupos.map(([n, g]) => { const s = g.reduce((a, i) => a + (comprado(i) ? gastoCom(i) : porComprar([i])), 0); return `<section class="grupo"><header><h2>${esc(n)}</h2><span class="num">${s ? reais(s) : ''}</span></header>${g.map(linhaItem).join('')}</section>`; }).join('') + (l.length ? `<div class="linha" style="margin-top:20px"><button data-a="basico">Ver a lista básica</button>${filtro.status === 'falta' ? `<a class="botao" data-zap href="https://wa.me/?text=${encodeURIComponent(textoLista(grupos))}" target="_blank" rel="noopener noreferrer">Mandar no WhatsApp</a>` : ''}</div>${filtro.status === 'falta' ? '<p class="nota" style="margin-top:8px">Vai a lista que está na tela, sem preços.</p>' : ''}` : '')
-    || `<div class="vazio"><p>${filtro.busca ? `Nada com “${esc(filtro.busca)}”.` : filtro.status === 'comprado' ? 'Nada resolvido aqui ainda. Abra um item e toque em Comprei ou em Já temos.' : 'Nada para comprar aqui.'}</p><div class="linha"><button data-a="novo">Adicionar item</button><button data-a="basico">Ver a lista básica</button></div></div>`;
+  $('#lst').innerHTML = (filtro.busca ? '' : faixaRepetidos()) + (grupos.map(([n, g]) => { const s = g.reduce((a, i) => a + (comprado(i) ? gastoCom(i) : porComprar([i])), 0); return `<section class="grupo"><header><h2>${esc(n)}</h2><span class="num">${s ? reais(s) : ''}</span></header>${g.map(linhaItem).join('')}</section>`; }).join('') + (l.length ? `<div class="linha" style="margin-top:20px"><button data-a="basico">Ver a lista básica</button><button data-a="repetidos">Procurar repetidos</button>${filtro.status === 'falta' ? `<a class="botao" data-zap href="https://wa.me/?text=${encodeURIComponent(textoLista(grupos))}" target="_blank" rel="noopener noreferrer">Mandar no WhatsApp</a>` : ''}</div>${filtro.status === 'falta' ? '<p class="nota" style="margin-top:8px">Vai a lista que está na tela, sem preços.</p>' : ''}` : '')
+    || `<div class="vazio"><p>${filtro.busca ? `Nada com “${esc(filtro.busca)}”.` : filtro.status === 'comprado' ? 'Nada resolvido aqui ainda. Abra um item e toque em Comprei ou em Já temos.' : 'Nada para comprar aqui.'}</p><div class="linha"><button data-a="novo">Adicionar item</button><button data-a="basico">Ver a lista básica</button></div></div>`);
 }
 
 // ---- fotos ----
@@ -332,6 +372,8 @@ async function buscarSugestoes(analise) {
   tarefa(analise, null);
   if (falha) avisar(falha.message); else if (S.dados.analises[analise]) avisar('Preços da foto prontos.');
 }
+/** Aviso na foto: já existe na lista algo com este nome. */
+function jaTem(s) { const i = itens().find(i => P.parecido(s.nome, i.nome) === 1 || P.parecido(i.nome, s.nome) === 1); return i ? `<p class="nota"><b>Já está na lista:</b> ${esc(i.nome)}</p>` : ''; }
 const sugestoesDe = a => Object.values(S.dados.sugestoes).filter(s => s.analise === a).sort((x, y) => x.ordem - y.ordem);
 async function abrirAnalise(id) {
   let foto = S.dados.analises[id]?.mini;
@@ -340,7 +382,7 @@ async function abrirAnalise(id) {
     const ambiente = `<div class="ambiente"><img src="${esc(imgBoa(foto) || '')}" alt="Foto do ambiente">${l.filter(s => s.caixa).map(s => { const [a, b, c, d] = s.caixa; return `<span class="marca" style="top:${a / 10}%;left:${b / 10}%;height:${(c - a) / 10}%;width:${(d - b) / 10}%"><i>${s.ordem}</i></span>`; }).join('')}</div>`, situacao = lendo ? `<p role="status">${gira}${esc(s0.texto)}. Pode fechar e continuar usando o app: o resultado fica em Fotos.</p>` : s0.falhou ? `<p class="erro" role="alert">${esc(s0.texto)}</p><div class="linha"><button class="pri" data-a="lerDeNovo" data-id="${esc(id)}">Tentar de novo</button><button data-a="novo">Cadastrar pelo nome</button></div>` : '';
     return `${situacao}${ambiente}
       ${t?.total ? `<p class="nota" role="status">Buscando preços, ${t.feitos} de ${t.total}. Pode fechar e continuar usando o app.</p>` : l.some(s => !s.buscado && !s.ofertas?.length) && !t && podeBuscar() ? `<div><button class="peq" data-a="buscarSug" data-id="${esc(id)}">Buscar os preços que faltam</button></div>` : ''}
-      ${situacao ? '' : l.length ? `<div>${l.map(s => { const o = s.ofertas?.[0]; return `<article class="sug"><span class="n">${s.ordem}</span><div><h3>${esc(s.nome)}${s.qtd > 1 ? ` (${s.qtd})` : ''}</h3><p class="nota">${esc(nomeDe(comodos(), s.comodo))}. ${esc(s.descricao)}</p>
+      ${situacao ? '' : l.length ? `<div>${l.map(s => { const o = s.ofertas?.[0]; return `<article class="sug"><span class="n">${s.ordem}</span><div><h3>${esc(s.nome)}${s.qtd > 1 ? ` (${s.qtd})` : ''}</h3><p class="nota">${esc(nomeDe(comodos(), s.comodo))}. ${esc(s.descricao)}</p>${jaTem(s)}
         <p class="num">${o ? `Parecido a partir de <b>${preco(o.preco)}</b>, ${esc(o.loja)}` : s.buscado ? 'Nenhum parecido encontrado nas lojas' : t ? gira + 'Buscando preços' : ''}</p></div>
         <div class="linha"><button class="pri peq" data-a="aprovar" data-id="${esc(s.id)}">Pôr na lista</button>${s.ofertas?.length ? `<button class="peq" data-a="verSug" data-id="${esc(s.id)}">Ver parecidos</button>` : ''}<button class="perigo peq" data-a="descartar" data-id="${esc(s.id)}">Não quero</button></div></article>`; }).join('')}</div>`
         : '<p>Você já decidiu todos os itens desta foto.</p>'}
@@ -630,7 +672,11 @@ const ACOES = {
   escolher: async b => { const i = S.dados.itens[b.dataset.id], alvo = { fonte: b.dataset.f, id: b.dataset.o }; if (P.mesma(alvo, i.escolhida)) { S.salvar('itens', i.id, { escolhida: null, ...(alvo.fonte === 'link' ? { links: (i.links || []).filter(x => x !== alvo.id) } : {}) }); return; } const o = (await S.ler('ofertas', i.id))?.lista.find(x => P.mesma(x, alvo)); if (o) { S.salvar('itens', i.id, { escolhida: { ...resumoOferta(o, o.em || hoje()), id: o.id, img: o.img || null } }); avisar('O robô vai acompanhar o preço desta oferta.'); } },
   fotoItem: b => folha.foto(!!b.dataset.c), lerItemDeNovo: () => folha.deNovo(),
   entender: b => comEspera(b, 'Entendendo', async () => { const f = $('#fi'), t = f.livre.value.trim(); if (!t) return f.livre.focus(); const r = await IA.entenderPedido(chaveIA(), t, comodos(), tipos()); for (const k of ['nome', 'termo', 'comodo', 'tipo', 'qtd']) if (r[k]) f[k].value = r[k]; if (r.alvo) f.alvo.value = String(r.alvo).replace('.', ','); }),
-  apagarItem: async b => { const id = b.dataset.id; if (!await perguntar('Apagar este item?', '<p>O histórico de preços dele também some. Não dá para desfazer.</p>', 'Apagar')) return; fecharFolha(); for (const c of ['itens', 'ofertas', 'historico', 'fotos']) S.apagar(c, id); for (const a of Object.values(S.dados.avisos)) if (a.item === id) S.apagar('avisos', a.id); avisar('Item apagado.'); },
+  apagarItem: async b => { const id = b.dataset.id; if (!await perguntar('Apagar este item?', '<p>O histórico de preços dele também some. Não dá para desfazer.</p>', 'Apagar')) return; fecharFolha(); apagarDeVez(id); avisar('Item apagado.'); },
+  verRepetidos: () => abrirRepetidos(),
+  repetidos: b => comEspera(b, 'Procurando', async () => { if (chaveIA() && !S.demo) await procurarRepetidos(); if (repetidos().length) abrirRepetidos(); else avisar(chaveIA() || S.demo ? 'Nenhum item repetido.' : 'Nenhum nome repetido. Para uma conferência completa, cadastre a chave do Gemini em Ajustes.'); }),
+  tirarRepetido: async b => { const i = S.dados.itens[b.dataset.id]; if (!i || !await perguntar('Tirar este item da lista?', `<p>${esc(i.nome)} e o histórico de preços dele somem. Não dá para desfazer.</p>`, 'Tirar')) return; apagarDeVez(i.id); avisar(`${i.nome} saiu da lista.`); folha?.redesenha?.(); },
+  manterRepetidos: b => { const novos = paresDe(b.dataset.ids.split(' ')), vivos = p => p.split('+').every(id => S.dados.itens[id]); S.salvar('config', 'geral', { mantidos: [...new Set([...(geral().mantidos || []).filter(vivos), ...novos])] }); folha?.redesenha?.(); },
   foto: b => novaFoto(!!b.dataset.c), lerDeNovo: b => { if (!chaveIA()) { fecharFolha(); ir('ajustes'); return avisar('Cadastre a chave do Gemini para a IA ler a foto.'); } lerFoto(b.dataset.id); }, buscarSug: b => buscarSugestoes(b.dataset.id),
   verTrabalho: () => { const [id] = [...tarefas.keys()]; if (!id) return; if (S.dados.itens[id]) abrirItem(id); else { fecharFolha(); ir(id === 'todos' ? 'ajustes' : 'fotos'); } }, analise: b => abrirAnalise(b.dataset.id),
   aprovar: b => aprovar(b.dataset.id), descartar: b => S.apagar('sugestoes', b.dataset.id),

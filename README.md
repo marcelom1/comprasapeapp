@@ -12,6 +12,7 @@ e um **app Android** que se atualiza sozinho.
 - **Já temos**: conta como resolvido, sem virar gasto nem gastar busca.
 - **Antes de comprar**: o que conferir em cada tipo de produto (medida, voltagem, gás, elevador).
 - **Até a mudança**: com a data, a margem de frete e o que já foi guardado, mostra quanto guardar por mês.
+- **Itens repetidos**: quando a lista muda, a IA aponta o que parece repetido ou desnecessário e explica o motivo. A pessoa decide se tira ou mantém.
 - **Lista** por cômodo, tipo ou etapa, com foto, preço máximo e quantidade. Dá para mandar no WhatsApp, sem preços.
 - **Cadastro por foto**: a IA separa os itens de um ambiente, ou lê o print de um produto numa loja, e busca parecidos. Tudo roda em segundo plano, com o andamento no topo; se o app fechar no meio, continua ao abrir. Os itens ficam em **Fotos**, fora da lista, até você aprovar.
 - **Preencher com foto** no cadastro de um item: a foto do produto ou o print de uma loja preenche os campos.

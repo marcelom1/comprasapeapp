@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { buscaPreco, outroNome, temModelo, avisoVale, numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, compararCom, fontesProntas, resumirErros } from '../js/precos.js';
 import { DIRETAS, acharLink, lerLink, lerPagina, ofertaVtex, ondeProcurar, robotsPermite } from '../js/lojas.js';
-import { BASICO, contaMudanca, etapaDe, jaCoberto, oQueConferir, textoLista } from '../js/plano.js';
+import { BASICO, contaMudanca, etapaDe, jaCoberto, oQueConferir, textoLista, assinatura, paresDe, repetidosParaDecidir } from '../js/plano.js';
 import { TIPOS, COMODOS } from '../js/config.js';
-import { extrairJson, compararFoto, perguntar, separarItens } from '../js/ia.js';
+import { extrairJson, compararFoto, perguntar, separarItens, acharRepetidos } from '../js/ia.js';
 import { passar, abrirBanco, paraFs, deFs, semanaPar } from '../robo/robo.mjs';
 
 const of = (titulo, preco, x = {}) => ({ fonte: 'google', id: titulo, titulo, preco, loja: 'Magalu', link: 'https://www.magazineluiza.com.br/x', ...x });
@@ -295,4 +295,21 @@ test('modelo exato: reconhece o código e não confunde com medida', () => {
 test('foto: pensa pouco para responder rápido, e repete sem a opção se o modelo não aceitar', async () => {
   const antes = globalThis.fetch, cfg = []; globalThis.fetch = async (u, op) => { const g = JSON.parse(op.body).generationConfig; cfg.push(g.thinkingConfig?.thinkingLevel || null); return g.thinkingConfig ? { ok: false, status: 400, json: async () => ({ error: { message: 'Thinking level is not supported for this model.' } }) } : { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: '[]' }] } }] }) }; };
   try { assert.deepEqual(await perguntar('k', [], { foto: true }), []); assert.deepEqual(cfg, ['low', null]); cfg.length = 0; await perguntar('k', []); assert.deepEqual(cfg, [null], 'nas perguntas de texto nada muda'); } finally { globalThis.fetch = antes; }
+});
+test('repetidos: junta o que a IA achou com os de mesmo nome e respeita o que a pessoa decidiu', () => {
+  const i = (id, nome, x = {}) => ({ id, nome, comodo: 'cozinha', status: 'falta', ...x }), l = [i('a', 'Geladeira inox'), i('b', 'Refrigerador Brastemp'), i('c', 'Copos'), i('d', 'Copo medidor'), i('e', 'Copos', { comodo: 'sala' }), i('f', 'Fogão', { status: 'tenho' }), i('g', 'Cooktop')];
+  const ia = [{ ids: ['a', 'b'], tipo: 'repetido', motivo: 'x' }, { ids: ['g', 'sumiu'], tipo: 'funcao' }, { ids: ['f', 'g'], tipo: 'funcao' }];
+  assert.deepEqual(repetidosParaDecidir(ia, l).map(g => g.ids.join()), ['a,b', 'f,g']);
+  assert.deepEqual(repetidosParaDecidir([], [...l, i('h', 'Copos')]).map(g => g.ids.join()), ['c,h'], 'mesmo nome e mesmo cômodo');
+  assert.deepEqual(repetidosParaDecidir(ia, l, paresDe(['b', 'a'])).map(g => g.ids.join()), ['f,g'], 'mantidos não voltam'); assert.deepEqual(repetidosParaDecidir(ia, l.map(x => ({ ...x, status: 'comprado' }))), []);
+  assert.equal(repetidosParaDecidir([{ ids: ['a', 'b', 'c'], tipo: 'repetido' }], l, paresDe(['a', 'b'])).length, 1, 'item novo no grupo volta a perguntar');
+  assert.equal(assinatura(l), assinatura([...l].reverse())); assert.notEqual(assinatura(l), assinatura(l.slice(1))); assert.equal(assinatura(l), assinatura(l.map(x => ({ ...x, melhor: { preco: 1 }, status: 'comprado' }))), 'preço novo não gasta IA');
+});
+test('IA acha repetidos: devolve os ids, sem preço no pedido, e ignora resposta torta', async () => {
+  const antes = globalThis.fetch; let pedido, resp; globalThis.fetch = async (u, op) => { pedido = op.body; return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(resp) }] } }] }) }; };
+  const l = [{ id: 'a', nome: 'Geladeira', comodo: 'cozinha', melhor: { preco: 4321 }, alvo: 4321 }, { id: 'b', nome: 'Refrigerador', comodo: 'cozinha' }];
+  try {
+    resp = [{ itens: [0, 1], tipo: 'repetido', motivo: 'São a mesma coisa.' }, { itens: [0, 0], tipo: 'repetido' }, { itens: [1, 99] }, 'x', null]; assert.deepEqual(await acharRepetidos('k', l, COMODOS), [{ ids: ['a', 'b'], tipo: 'repetido', motivo: 'São a mesma coisa.' }]); assert.ok(!pedido.includes('4321'));
+    resp = { itens: ['0', '1'], tipo: 'outro' }; assert.deepEqual(await acharRepetidos('k', l, COMODOS), [{ ids: ['a', 'b'], tipo: 'funcao', motivo: '' }]); resp = { grupos: [] }; assert.deepEqual(await acharRepetidos('k', l, COMODOS), []);
+  } finally { globalThis.fetch = antes; }
 });

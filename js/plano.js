@@ -68,3 +68,35 @@ export function contaMudanca({ soma, margem = 10, guardado = 0, data }, hoje) {
 export function textoLista(grupos) {
   return ['Lista do apê', ...grupos.map(([n, l]) => `\n*${n}*\n` + l.map(i => `- ${i.nome}${i.qtd > 1 ? ` (${i.qtd})` : ''}`).join('\n'))].join('\n');
 }
+
+// ---------------- itens repetidos ----------------
+// grupo: { ids, tipo: 'repetido' | 'funcao', motivo }. A IA acha (ia.js) e a pessoa decide; mantidos guarda os pares que ela quis manter.
+const par = (a, b) => [a, b].sort().join('+');
+export const paresDe = ids => ids.flatMap((a, k) => ids.slice(k + 1).map(b => par(a, b)));
+const mesmoNome = (a, b) => parecido(a, b) === 1 && parecido(b, a) === 1;
+/** Sem IA: mesmo nome no mesmo cômodo. */
+export function repetidosPeloNome(itens) {
+  const vistos = new Set(), r = [];
+  for (const i of itens) {
+    if (vistos.has(i.id)) continue;
+    const g = itens.filter(o => !vistos.has(o.id) && o.comodo === i.comodo && mesmoNome(o.nome, i.nome)); if (g.length < 2) continue;
+    g.forEach(o => vistos.add(o.id)); r.push({ ids: g.map(o => o.id), tipo: 'repetido', motivo: 'Têm o mesmo nome e estão no mesmo cômodo.' });
+  }
+  return r;
+}
+/** Os grupos que ainda pedem decisão: itens que existem, pelo menos um por comprar e algum par que a pessoa não mandou manter. */
+export function repetidosParaDecidir(daIA, itens, mantidos = []) {
+  const porId = new Map(itens.map(i => [i.id, i])), ok = new Set(mantidos), r = [];
+  const falta = i => i.status !== 'comprado' && i.status !== 'tenho';
+  for (const g of [...daIA || [], ...repetidosPeloNome(itens)]) {
+    const ids = g.ids.filter(id => porId.has(id)); if (ids.length < 2 || !ids.some(id => falta(porId.get(id))) || paresDe(ids).every(p => ok.has(p))) continue;
+    if (r.some(x => ids.every(id => x.ids.includes(id)))) continue;       // já está em outro grupo
+    r.push({ ...g, ids });
+  }
+  return r;
+}
+/** Muda quando um item entra, sai ou troca de nome, busca, cômodo ou detalhes: só então vale perguntar de novo à IA. */
+export function assinatura(itens) {
+  const s = itens.map(i => [i.id, i.nome, i.termo, i.comodo, i.obs].join('|')).sort().join('\n'); let a = 5381; for (let k = 0; k < s.length; k++) a = (a * 33 ^ s.charCodeAt(k)) >>> 0;
+  return itens.length + '-' + a.toString(36);
+}

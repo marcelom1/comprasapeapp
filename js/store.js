@@ -6,7 +6,7 @@
 //   analises/<id>    foto de ambiente que a IA separou {comodo, em, mini, por, estado: lendo|pronta|erro, lendoEm, erro}
 //   sugestoes/<id>   itens achados nas fotos, fora da lista principal até a pessoa aprovar
 //   avisos/<id>      quedas de preço
-//   config/geral {comodos, tipos} · config/chaves (lojas) · config/robo (última atualização)
+//   config/geral {comodos, tipos, plano, repetidos, mantidos} · config/chaves (lojas) · config/robo (última atualização)
 // Sem internet o Firestore guarda as gravações e envia quando a conexão voltar.
 // A demonstração não usa o Firebase: os dados ficam só na memória.
 import { FIREBASE, GOOGLE_WEB_CLIENT_ID } from './config.js';

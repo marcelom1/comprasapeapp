@@ -28,6 +28,7 @@ await pg.route('https://generativelanguage.googleapis.com/**', async r => {
   if (foto && globalThis.modoFoto === 'lenta') return;
   if (foto && globalThis.modoFoto === 'print') return r.fulfill({ json: { candidates: [{ content: { parts: [{ text: JSON.stringify([{ nome: 'Geladeira Brastemp', termo: 'geladeira Brastemp BRO78AK' }, { nome: 'Gaveteiro', termo: 'gaveteiro branco' }]) }] } }] } });
   if (foto) (globalThis.fotos ||= []).push(JSON.parse(t));
+  if (t.includes('parecem repetidos')) { globalThis.revisou = (globalThis.revisou || 0) + 1; const n = nome => +(new RegExp('(\\d+): \\{\\\\"nome\\\\":\\\\"' + nome).exec(t)?.[1] ?? -1), a = n('Forno de embutir'), b = n('Fogão com forno'); return r.fulfill({ json: { candidates: [{ content: { parts: [{ text: JSON.stringify(a >= 0 && b >= 0 ? [{ itens: [a, b], tipo: 'funcao', motivo: 'O fogão já tem <b>forno</b>.' }] : []) }] } }] } }); }
   const v = foto ? [{ nome: 'Espelho <b>redondo</b>', termo: 'espelho redondo preto', descricao: 'Moldura preta', quantidade: 1, comodo: 'inexistente', tipo: 'decoracao', caixa: [100, 100, 500, 500] }, { nome: 'Gabinete', termo: 'gabinete banheiro madeira', descricao: 'Duas gavetas', quantidade: 2, comodo: 'banheiro', tipo: 'xx', caixa: 'ruim' }]
     : t.includes('escreveu o que quer comprar') ? { nome: 'Geladeira inox', termo: 'geladeira inox', comodo: 'cozinha', tipo: 'eletro', alvo: 4000, quantidade: 1 } : t.includes('servem') ? { servem: [0, 1, 2, 3, 4] } : { ok: true };
   await r.fulfill({ json: { candidates: [{ content: { parts: [{ text: '```json\n' + JSON.stringify(v) + '\n```' }] } }] } });
@@ -131,6 +132,17 @@ await pg.click('[data-a=verSug]'); await pg.locator('[data-a=aprovarCom]').first
   await pg.click('#fi > .pri'); await ate(() => Object.values(globalThis.__docs.itens).some(i => i.termo === 'espelho redondo preto' && i.temFoto && i.obs === 'Precisa ser 220V' && i.melhor), 'cadastrar com a foto');
   const id = Object.entries(await doc('itens')).find(([, i]) => i.temFoto && i.obs === 'Precisa ser 220V')[0]; await pg.waitForFunction(() => document.querySelector('#trabalho').hidden);
   await pg.click('[data-a=editar]'); await pg.click('[data-a=apagarItem]'); await pg.click('#pOk'); await pg.waitForTimeout(200); assert.ok(!(await doc('itens'))[id]);
+}
+// repetidos: a IA confere sozinha quando a lista muda; a pessoa tira um ou mantém, e a escolha vale para sempre
+{
+  const poe = l => pg.evaluate(async l => { const fb = await import('/vendor/firebase.js'); for (const [id, nome] of l) await fb.setDoc(fb.doc(0, 'itens', id), { nome, termo: nome, comodo: 'cozinha', tipo: 'eletro', qtd: 1, prioridade: 2, status: 'falta', criado: 1 }); }, l);
+  await pg.click('#nav [data-t=inicio]'); await poe([['r1', 'Forno de embutir'], ['r2', 'Fogão com forno'], ['r3', 'Liquidificador'], ['r4', 'Liquidificador']]);
+  await pg.waitForFunction(() => /2 possíveis repetições/.test(document.querySelector('#t-inicio .faixa')?.textContent), null, { timeout: 12000 }); await foto1('-repfaixa');
+  await pg.click('[data-a=verRepetidos]'); assert.equal(await pg.locator('.rep').count(), 2); assert.equal(await pg.locator('.rep .nota b').count(), 0); await foto1('-rep');
+  await pg.click('[data-ids="r1 r2"]'); await pg.waitForFunction(() => document.querySelectorAll('.rep').length === 1); assert.deepEqual((await doc('config', 'geral')).mantidos, ['r1+r2']);
+  await pg.click('[data-a=tirarRepetido][data-id=r4]'); await pg.click('#pOk'); await pg.waitForFunction(() => /Tudo decidido/.test(document.querySelector('.corpo').textContent)); assert.ok(!(await doc('itens')).r4 && (await doc('itens')).r1); await pg.click('#folha .corpo [data-a=fechar]');
+  const v = globalThis.revisou; await pg.click('#nav [data-t=lista]'); await pg.click('[data-a=repetidos]'); await pg.waitForFunction(() => /Nenhum item repetido/.test(document.querySelector('#aviso').textContent)); assert.equal(globalThis.revisou, v + 1); assert.equal(await pg.locator('#t-lista .faixa').count(), 0, 'mantidos não voltam');
+  await pg.evaluate(async () => { const fb = await import('/vendor/firebase.js'); for (const id of ['r1', 'r2', 'r3']) await fb.deleteDoc(fb.doc(0, 'itens', id)); });
 }
 // etapas, lista básica, já temos, conferência, data da mudança e WhatsApp
 {
