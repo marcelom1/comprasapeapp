@@ -121,6 +121,17 @@ await pg.click('[data-a=verSug]'); await pg.locator('[data-a=aprovarCom]').first
   globalThis.modoFoto = ''; await pg.click('[data-a=fechar]');
   await pg.evaluate(async velhas => { const fb = await import('/vendor/firebase.js'), D = globalThis.__docs; for (const id of Object.keys(D.analises)) if (!velhas.includes(id)) { for (const s of Object.keys(D.sugestoes)) if (D.sugestoes[s].analise === id) await fb.deleteDoc(fb.doc(0, 'sugestoes', s)); await fb.deleteDoc(fb.doc(0, 'fotos', id)); await fb.deleteDoc(fb.doc(0, 'analises', id)); } await fb.setDoc(fb.doc(0, 'config', 'chaves'), { ...D.config.chaves, serpapi: null }); }, velhas);
 }
+// cadastro de item com foto: escolhe entre os itens achados, não apaga o que a pessoa escreveu e guarda só o recorte do produto
+{
+  const manda = async () => { const [e] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('[data-a=fotoItem]:not([data-c])')]); await e.setFiles(raiz + 'icon-512.png'); };
+  await pg.click('#nav .mais'); await foto1('-form'); globalThis.modoFoto = 'vazia'; await manda(); await pg.waitForSelector('[data-a=lerItemDeNovo]'); assert.match(await pg.textContent('#leitura'), /não achou/);
+  globalThis.modoFoto = 'lenta'; await pg.click('[data-a=lerItemDeNovo]'); await pg.waitForSelector('#leitura .gira'); await pg.fill('[name=obs]', 'Precisa ser 220V'); await foto1('-formlendo');
+  globalThis.modoFoto = ''; await manda(); await pg.waitForSelector('#perg[open]'); await pg.selectOption('#perg [name=n]', '0'); await pg.click('#pOk'); await pg.waitForFunction(() => /Preenchido/.test(document.querySelector('#leitura').textContent)); await foto1('-formpronto');
+  assert.equal(await pg.inputValue('[name=nome]'), 'Espelho <b>redondo</b>'); assert.equal(await pg.inputValue('[name=termo]'), 'espelho redondo preto'); assert.equal(await pg.inputValue('[name=tipo]'), 'decoracao'); assert.equal(await pg.inputValue('[name=obs]'), 'Precisa ser 220V');
+  await pg.click('#fi > .pri'); await ate(() => Object.values(globalThis.__docs.itens).some(i => i.termo === 'espelho redondo preto' && i.temFoto && i.obs === 'Precisa ser 220V' && i.melhor), 'cadastrar com a foto');
+  const id = Object.entries(await doc('itens')).find(([, i]) => i.temFoto && i.obs === 'Precisa ser 220V')[0]; await pg.waitForFunction(() => document.querySelector('#trabalho').hidden);
+  await pg.click('[data-a=editar]'); await pg.click('[data-a=apagarItem]'); await pg.click('#pOk'); await pg.waitForTimeout(200); assert.ok(!(await doc('itens'))[id]);
+}
 // etapas, lista básica, já temos, conferência, data da mudança e WhatsApp
 {
   const antes = Object.keys(await doc('itens')).length, um = async nome => Object.entries(await doc('itens')).find(([, i]) => i.nome === nome), marca = (nome, v) => pg.click(`[aria-label="${nome}: ${v}"]`);

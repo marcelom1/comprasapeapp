@@ -14,6 +14,7 @@ e um **app Android** que se atualiza sozinho.
 - **Até a mudança**: com a data, a margem de frete e o que já foi guardado, mostra quanto guardar por mês.
 - **Lista** por cômodo, tipo ou etapa, com foto, preço máximo e quantidade. Dá para mandar no WhatsApp, sem preços.
 - **Cadastro por foto**: a IA separa os itens de um ambiente, ou lê o print de um produto numa loja, e busca parecidos. Tudo roda em segundo plano, com o andamento no topo; se o app fechar no meio, continua ao abrir. Os itens ficam em **Fotos**, fora da lista, até você aprovar.
+- **Preencher com foto** no cadastro de um item: a foto do produto ou o print de uma loja preenche os campos.
 - **Busca de preços** no Mercado Livre, na Shopee e em outras lojas brasileiras, com conferência da IA para tirar peças e acessórios.
 - **Acompanhar pelo link**: na loja, use Compartilhar e escolha o Compras do Apê, ou cole o link no item.
 - **Procurar também em**: botões que abrem Magalu, Angeloni, Casa & Vídeo, Philco, Tok&Stok e Leroy Merlin no navegador, com a busca do item pronta. O robô não faz busca nessas lojas. Conferido em 30/12/2026: o link de produto da Philco funciona no robô; o do Angeloni também (31/12/2026); o Magalu recusa robôs e só aparece pelo Google Shopping; o da Casa & Vídeo é bloqueado, e a página de busca dela só carrega os produtos por endereços que o robots.txt parece proibir.

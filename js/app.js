@@ -441,8 +441,12 @@ function abrirForm(id) {
   const i = id ? S.dados.itens[id] : { comodo: filtro.por === 'comodo' && tela === 'lista' ? filtro.valor : '', qtd: 1, prioridade: 2 };
   let nova = null;                       // imagem escolhida agora
   const op = (l, v) => l.map(x => `<option value="${esc(x.id)}" ${x.id === v ? 'selected' : ''}>${esc(x.nome)}</option>`).join('');
+  // item novo com a chave da IA: a foto vem no começo e preenche o cadastro
+  const le = !id && !S.demo && !!chaveIA(), tocou = new Set();
+  const blocoFoto = `<div class="pilha" style="gap:8px">${le ? '<h3>Preencher com foto</h3><p class="nota">Vale foto do produto ou print de uma loja. Ela vai para o Gemini, do Google: evite fotos com pessoas ou documentos.</p>' : ''}<img id="prev" class="fotog" ${imgBoa(i.mini) ? `src="${esc(i.mini)}" style="max-height:170px"` : 'hidden'} alt="Foto do item"><div class="linha"><button type="button" class="peq" data-a="fotoItem" data-c="1">Tirar foto</button><button type="button" class="peq" data-a="fotoItem">Escolher da galeria</button></div>${le ? '<div id="leitura" role="status" hidden></div>' : ''}</div>`;
   abrirFolha(id ? 'Editar item' : 'Adicionar item', `<form id="fi" class="pilha">
     ${id ? '' : '<div><button type="button" class="peq" data-a="link">Usar o link de uma loja</button></div>'}
+    ${le ? blocoFoto : ''}
     ${!id && chaveIA() ? '<div class="pilha" style="gap:8px"><label>Escreva do seu jeito<input name="livre" placeholder="geladeira inox até R$ 4.000" enterkeyhint="go"></label><button type="button" class="peq" data-a="entender" style="justify-self:start">Preencher com a IA</button></div>' : ''}
     <label>Nome<input name="nome" required maxlength="80" value="${esc(i.nome)}" placeholder="Sofá de 3 lugares"></label>
     <label>O que procurar nas lojas<input name="termo" maxlength="120" value="${esc(i.termo)}" placeholder="Igual ao nome, se deixar vazio"></label>
@@ -451,9 +455,26 @@ function abrirForm(id) {
     <label>Etapa<select name="prioridade">${ETAPAS.map(e => `<option value="${e.id}" ${etapaDe(i) === e.id ? 'selected' : ''}>${e.nome}</option>`).join('')}</select></label>
     <label class="linha" style="flex-wrap:nowrap"><input type="checkbox" name="acompanhar" ${i.acompanhar === false ? '' : 'checked'}><span>Acompanhar o preço nas lojas toda semana</span></label>
     <label>Detalhes<textarea name="obs" maxlength="600" placeholder="Medidas, cor, voltagem">${esc(i.obs)}</textarea></label>
-    <div class="pilha" style="gap:8px"><img id="prev" class="fotog" ${imgBoa(i.mini) ? `src="${esc(i.mini)}" style="max-height:170px"` : 'hidden'} alt="Foto do item"><div class="linha"><button type="button" class="peq" data-a="fotoItem" data-c="1">Tirar foto</button><button type="button" class="peq" data-a="fotoItem">Escolher da galeria</button></div></div>
+    ${le ? '' : blocoFoto}
     <button class="pri">${id ? 'Salvar' : 'Adicionar'}</button>${id ? `<button type="button" class="perigo" data-a="apagarItem" data-id="${esc(id)}">Apagar item</button>` : ''}</form>`);
-  folha.foto = async cam => { const g = await escolherFoto(cam); if (g) { nova = g; const p = $('#prev'); p.src = reduzir(g, 900, .8); p.style.maxHeight = ''; p.hidden = false; } };
+  folha.foto = async cam => { const g = await escolherFoto(cam); if (g) { nova = g; const p = $('#prev'); p.src = reduzir(g, 900, .8); p.style.maxHeight = le ? '170px' : ''; p.hidden = false; if (le) lerItem(g); } };
+  $('#fi').addEventListener('input', e => tocou.add(e.target.name));
+  /** A IA preenche o que a pessoa ainda não mexeu. O formulário continua livre enquanto ela lê. */
+  const eu = folha; let ctrl = null; folha.fecha = () => ctrl?.abort(); folha.deNovo = () => lerItem(nova);
+  async function lerItem(img) {
+    ctrl?.abort(); const c = ctrl = new AbortController(), L = $('#leitura'), vale = () => folha === eu && !c.signal.aborted;
+    L.hidden = false; L.innerHTML = `<p>${gira}A IA está lendo a foto. Pode ir preenchendo.</p>`;
+    try {
+      const l = await IA.separarItens(chaveIA(), grande(img), comodos(), tipos(), null, c.signal); if (!vale()) return;
+      if (!l.length) throw new Error('A IA não achou nenhum item para comprar nesta foto.');
+      let x = l[0];
+      if (l.length > 1) { const r = await perguntar('Qual item da foto?', `<label>Item<select name="n">${l.map((o, k) => `<option value="${k}">${esc(o.nome)}</option>`).join('')}</select></label><p class="nota" style="margin-top:10px">Para cadastrar todos de uma vez, use a tela Fotos.</p>`, 'Usar este'); if (!vale()) return; if (!r) { L.hidden = true; return; } x = l[+r.n]; }
+      const f = $('#fi'); for (const [k, v] of Object.entries({ nome: x.nome, termo: x.termo, comodo: x.comodo, tipo: x.tipo, qtd: x.qtd, obs: x.descricao })) if (v && !tocou.has(k)) f[k].value = v;
+      // só o produto, sem o resto do print ou do ambiente: é com esta foto que as ofertas são comparadas
+      if (x.caixa) { const corte = await abrirImg(reduzir(img, 900, .85, areaDoItem(x.caixa, img.naturalWidth, img.naturalHeight))); if (!vale()) return; nova = corte; $('#prev').src = corte.src; }
+      L.innerHTML = '<p>Preenchido com a foto. Confira antes de adicionar.</p>';
+    } catch (e) { if (vale()) L.innerHTML = `<p class="erro" role="alert">${esc(e.message)}</p><button type="button" class="peq" data-a="lerItemDeNovo">Tentar de novo</button>`; }
+  }
   $('#fi').onsubmit = e => {
     e.preventDefault(); const g = nova && grande(nova), f = Object.fromEntries(new FormData(e.target)), n = id || S.novoId(), nome = f.nome.trim(); if (!nome) return;
     const termo = f.termo.trim() || nome, mudou = id && termo !== i.termo;
@@ -607,7 +628,7 @@ const ACOES = {
   comprei: async b => { const i = S.dados.itens[b.dataset.id], v = unitario(i); const r = await perguntar('Quanto você pagou?', `<label>Valor total${i.qtd > 1 ? ` das ${i.qtd} unidades` : ''}<input name="v" inputmode="decimal" value="${v ? (v * (i.qtd || 1)).toFixed(2).replace('.', ',') : ''}"></label>`, 'Comprei'); if (r) { S.salvar('itens', i.id, { status: 'comprado', pago: P.numero(r.v), compradoEm: hoje() }); avisar(`${i.nome} comprado.`); } },
   desfazer: b => S.salvar('itens', b.dataset.id, { status: 'falta', pago: null, compradoEm: null }),
   escolher: async b => { const i = S.dados.itens[b.dataset.id], alvo = { fonte: b.dataset.f, id: b.dataset.o }; if (P.mesma(alvo, i.escolhida)) { S.salvar('itens', i.id, { escolhida: null, ...(alvo.fonte === 'link' ? { links: (i.links || []).filter(x => x !== alvo.id) } : {}) }); return; } const o = (await S.ler('ofertas', i.id))?.lista.find(x => P.mesma(x, alvo)); if (o) { S.salvar('itens', i.id, { escolhida: { ...resumoOferta(o, o.em || hoje()), id: o.id, img: o.img || null } }); avisar('O robô vai acompanhar o preço desta oferta.'); } },
-  fotoItem: b => folha.foto(!!b.dataset.c),
+  fotoItem: b => folha.foto(!!b.dataset.c), lerItemDeNovo: () => folha.deNovo(),
   entender: b => comEspera(b, 'Entendendo', async () => { const f = $('#fi'), t = f.livre.value.trim(); if (!t) return f.livre.focus(); const r = await IA.entenderPedido(chaveIA(), t, comodos(), tipos()); for (const k of ['nome', 'termo', 'comodo', 'tipo', 'qtd']) if (r[k]) f[k].value = r[k]; if (r.alvo) f.alvo.value = String(r.alvo).replace('.', ','); }),
   apagarItem: async b => { const id = b.dataset.id; if (!await perguntar('Apagar este item?', '<p>O histórico de preços dele também some. Não dá para desfazer.</p>', 'Apagar')) return; fecharFolha(); for (const c of ['itens', 'ofertas', 'historico', 'fotos']) S.apagar(c, id); for (const a of Object.values(S.dados.avisos)) if (a.item === id) S.apagar('avisos', a.id); avisar('Item apagado.'); },
   foto: b => novaFoto(!!b.dataset.c), lerDeNovo: b => { if (!chaveIA()) { fecharFolha(); ir('ajustes'); return avisar('Cadastre a chave do Gemini para a IA ler a foto.'); } lerFoto(b.dataset.id); }, buscarSug: b => buscarSugestoes(b.dataset.id),
