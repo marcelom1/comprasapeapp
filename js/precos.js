@@ -18,6 +18,8 @@ export const listaDiretas = (diretas = true) => quais(diretas).map(d => d.nome).
 export const ehDireta = f => DIRETAS.some(d => d.id === f);
 export const DIAS_VALIDADE = 21;           // oferta de uma fonte que não respondeu continua valendo por este tempo
 
+/** Itens que o robô e o "Atualizar todos" consultam: os que faltam, menos os que a pessoa pediu para não acompanhar. */
+export const buscaPreco = i => i.status !== 'comprado' && i.status !== 'tenho' && i.acompanhar !== false;
 export const temChaves = c => fontesProntas(c).length > 0;
 /** diretas: true = todas as lojas que não pedem chave (o robô); lista de endereços = só essas (o app, conforme a versão instalada) */
 const quais = d => d === true ? DIRETAS : DIRETAS.filter(x => (d || []).includes(x.host));
@@ -58,10 +60,27 @@ export function parecido(pedido, titulo) {
   if (!q.length) return 0;
   return q.filter(p => t.has(p)).length / q.length;
 }
+// O mesmo produto com outro nome nas lojas: [como a pessoa escreve, o outro nome]
+const NOMES = [
+  [/\bgeladeira\b/, 'refrigerador'], [/\brefrigerador\b/, 'geladeira'], [/\bguarda-?\s?roupas?\b/, 'roupeiro'], [/\broupeiro\b/, 'guarda-roupa'],
+  [/\b(?:lava-?\s?loucas?|maquina de lavar loucas?)\b/, 'lavadora de loucas'], [/\bmaquina de lavar(?: roupas?)?\b(?! loucas?)/, 'lavadora de roupas'], [/\blavadora de roupas?\b/, 'maquina de lavar'],
+  [/\bair ?fryer\b/, 'fritadeira sem oleo'], [/\bfritadeira (?:eletrica )?sem oleo\b/, 'air fryer'], [/\bcriado-?\s?mudo\b/, 'mesa de cabeceira'], [/\bmesa de cabeceira\b/, 'criado mudo'],
+  [/\bjogo de panelas\b/, 'conjunto de panelas'], [/\bconjunto de panelas\b/, 'jogo de panelas'], [/\bescrivaninha\b/, 'mesa de escritorio'],
+];
+/** "geladeira inox" => { termo: 'refrigerador inox', nome: 'refrigerador' }; null quando não há outro nome comum. */
+export function outroNome(termo) {
+  const s = semAcento(termo).trim(), n = NOMES.find(([re]) => re.test(s));
+  return n ? { termo: s.replace(n[0], n[1]), nome: n[1] } : null;
+}
 export function ofertaServe(item, o) {
   if (!(o.preco > 0) || !o.titulo || !/^https:\/\//.test(o.link || '')) return false;
   if (FORA.test(o.loja || '') || FORA.test(hostDe(o.link))) return false;
-  const pedido = item.termo || item.nome, sp = semAcento(pedido), st = semAcento(o.titulo);
+  const pedido = item.termo || item.nome, outro = outroNome(pedido);
+  // com o outro nome, ele precisa aparecer inteiro: "lavadora de roupas" não aceita lavadora de louças
+  return combina(pedido, o.titulo) || !!outro && parecido(outro.nome, o.titulo) === 1 && combina(outro.termo, o.titulo);
+}
+function combina(pedido, titulo) {
+  const sp = semAcento(pedido), st = semAcento(titulo);
   if (USADO.test(st) && !USADO.test(sp)) return false;
   // a primeira palavra diz o que o produto é (sofá, geladeira...): sem ela não serve
   const chave = raiz(palavras(pedido)[0] || '');
@@ -73,7 +92,7 @@ export function ofertaServe(item, o) {
     for (const m of antes.matchAll(ACESSORIO)) if (!sp.includes(m[1])) return false;
     if (/\b(para|p)\W+(?:\w+\W+)?$/.test(antes) && !/\bpara\b/.test(sp)) return false;
   }
-  return parecido(pedido, o.titulo) >= 0.5;
+  return parecido(pedido, titulo) >= 0.5;
 }
 const hostDe = u => { try { return new URL(u).hostname; } catch { return ''; } };
 
@@ -177,17 +196,22 @@ async function buscarGoogle(item, c, http) {
     frete: /gr[aá]tis/i.test(x.delivery || '') ? 'gratis' : null,
   }));
 }
+const POUCAS = 4;                          // menos ofertas boas do que isto no Google: vale tentar o outro nome
 const BUSCAR = { ml: buscarML, shopee: buscarShopee, google: buscarGoogle };
 
 /**
- * Busca o item nas fontes pedidas.
+ * Busca o item nas fontes pedidas. segunda: se o Google trouxer pouca coisa, procura lá de novo com o outro nome do produto.
  * @returns {{ofertas: Array, ok: string[], erros: Object}}  ok = fontes que responderam; erros = {fonte: motivo}
  */
-export async function buscarOfertas(item, chaves, { http, fontes, diretas = false } = {}) {
+export async function buscarOfertas(item, chaves, { http, fontes, diretas = false, segunda = false } = {}) {
   const usar = fontesProntas(chaves, { diretas }).filter(f => !fontes || fontes.includes(f));
-  const ok = [], erros = {}, faltou = [], links = diretas ? item.links || [] : [];
+  let google = 0; const ok = [], erros = {}, faltou = [], links = diretas ? item.links || [] : [];
   const listas = await Promise.all(usar.map(async f => {
-    try { const d = DIRETAS.find(x => x.id === f), l = d ? await buscarDireta(d, item, http) : await BUSCAR[f](item, chaves, http); if (!l) return []; ok.push(f); return l; }
+    if (f === 'google') google++;
+    try { const d = DIRETAS.find(x => x.id === f), l = d ? await buscarDireta(d, item, http) : await BUSCAR[f](item, chaves, http); if (!l) return []; ok.push(f);
+      if (f !== 'google') return l;
+      const outro = segunda && outroNome(item.termo || item.nome); if (!outro || filtrar(item, l).length >= POUCAS) return l;
+      google++; return [...l, ...await buscarGoogle({ termo: outro.termo }, chaves, http).catch(() => [])]; }
     catch (e) { erros[f] = e instanceof ErroFonte ? e.message : 'não respondeu (confira a internet)'; return []; }
   }));
   // links escolhidos pela pessoa: não passam pelo filtro, porque ela já disse que é este o produto
@@ -198,7 +222,7 @@ export async function buscarOfertas(item, chaves, { http, fontes, diretas = fals
   if (deLinks.length) ok.push('link');
   // a mesma oferta pode vir da loja e do Google: fica a da loja
   const achadas = filtrar(item, listas.flat()), chave = o => semAcento(o.loja).split(',')[0].trim() + '|' + Math.round(o.preco), deLoja = new Set(achadas.filter(o => ehDireta(o.fonte)).map(chave));
-  return { ofertas: [...deLinks, ...achadas.filter(o => o.fonte !== 'google' || !deLoja.has(chave(o)))].sort((a, b) => a.preco - b.preco), ok, erros, faltou };
+  return { ofertas: [...deLinks, ...achadas.filter(o => o.fonte !== 'google' || !deLoja.has(chave(o)))].sort((a, b) => a.preco - b.preco), ok, erros, faltou, google };
 }
 
 const siteDe = url => new URL(url).hostname.replace(/^www\./, '');

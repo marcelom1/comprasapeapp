@@ -3,10 +3,11 @@
 // As chaves das lojas ele lê do banco (config/chaves), onde o app as salvou. Sem dependências: só o Node.
 // Os registros do GitHub não mostram nomes de itens, preços nem chaves.
 import { createSign } from 'node:crypto';
-import { buscarOfertas, consolidar, conferirCom, compararCom, diferente, fontesProntas, resumirErros, FONTES } from '../js/precos.js';
+import { buscaPreco, buscarOfertas, consolidar, conferirCom, compararCom, diferente, fontesProntas, resumirErros, FONTES } from '../js/precos.js';
 import { conferirOfertas, compararFoto } from '../js/ia.js';
 
 const MAX_GOOGLE = 110;      // buscas do Google Shopping por passada: com lista grande, passa a cada 15 dias para caber no plano grátis
+const COM_SEGUNDA = 35;                // buscas por passada até as quais dá para repetir com o outro nome do produto
 const TODA_SEMANA = 25;                 // até tantos itens, cabe consultar o Google Shopping toda semana e ainda sobra metade do limite grátis
 const pausa = ms => new Promise(r => setTimeout(r, ms));
 
@@ -52,15 +53,14 @@ export const semanaPar = d => Math.floor((Date.parse(d + 'T12:00:00Z') / 864e5 +
 export async function passar(banco, { hoje, espera = 1200, rede = http, conferir = conferirOfertas, comparar = compararFoto, log = console.log }) {
   const chaves = await banco.ler('config', 'chaves') || {}, prontas = fontesProntas(chaves, { diretas: true });
   const fim = async r => { await banco.gravar([{ col: 'config', id: 'robo', dados: { ultima: new Date().toISOString(), itens: 0, quedas: 0, erro: null, ...r } }]); return r; };
-  const itens = (await banco.listar('itens')).filter(i => i.status !== 'comprado').sort((a, b) => (a.prioridade || 2) - (b.prioridade || 2));
+  const itens = (await banco.listar('itens')).filter(buscaPreco).sort((a, b) => (a.prioridade || 2) - (b.prioridade || 2));
   const comGoogle = prontas.includes('google') && (itens.length <= TODA_SEMANA || semanaPar(hoje));
   const outras = prontas.filter(f => f !== 'google'), respondeu = new Set(), porLoja = {};
   let comFoto = 0, notas = 0, fora = 0, feitos = 0, quedas = 0, google = 0, semResposta = 0; const erros = {};
   for (const [n, item] of itens.entries()) {
     const fontes = prontas.filter(f => f !== 'google' || ((comGoogle || (outras.some(o => erros[o]) && !outras.some(o => respondeu.has(o)))) && google < MAX_GOOGLE));   // se as outras lojas falham, o Google cobre
-    if (fontes.includes('google')) google++;
     try {
-      let res = await buscarOfertas(item, chaves, { http: rede, fontes, diretas: true });
+      let res = await buscarOfertas(item, chaves, { http: rede, fontes, diretas: true, segunda: google < COM_SEGUNDA }); google += res.google;
       Object.assign(erros, res.erros); res.ok.forEach(f => respondeu.add(f)); for (const o of res.ofertas) porLoja[o.fonte] = (porLoja[o.fonte] || 0) + 1;
       if (chaves.gemini && res.ofertas.length) res.ofertas = await conferirCom(l => conferir(chaves.gemini, item, l), res.ofertas).catch(() => res.ofertas);
       const antes = await banco.ler('ofertas', item.id), foto = (item.temFoto && (await banco.ler('fotos', item.id))?.img) || item.mini || null;

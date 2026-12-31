@@ -2,8 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { avisoVale, numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, compararCom, fontesProntas, resumirErros } from '../js/precos.js';
+import { buscaPreco, outroNome, avisoVale, numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, compararCom, fontesProntas, resumirErros } from '../js/precos.js';
 import { DIRETAS, acharLink, lerLink, lerPagina, ofertaVtex, ondeProcurar, robotsPermite } from '../js/lojas.js';
+import { BASICO, contaMudanca, etapaDe, jaCoberto, oQueConferir, textoLista } from '../js/plano.js';
+import { TIPOS, COMODOS } from '../js/config.js';
 import { extrairJson, compararFoto } from '../js/ia.js';
 import { passar, abrirBanco, paraFs, deFs, semanaPar } from '../robo/robo.mjs';
 
@@ -229,4 +231,40 @@ test('aviso de queda some quando o preço volta a subir ou fica velho', () => {
   assert.ok(avisoVale(a, i(80), '2027-01-11')); assert.ok(avisoVale(a, i(90), '2027-01-11'), 'subiu um pouco, ainda é queda');
   assert.ok(!avisoVale(a, i(98), '2027-01-11')); assert.ok(!avisoVale(a, i(120), '2027-01-11')); assert.ok(!avisoVale(a, i(80), '2027-02-10')); assert.ok(!avisoVale(a, { melhor: null }, '2027-01-11'));
   assert.ok(avisoVale({ ...a, alvo: true }, i(98, 99), '2027-01-11'), 'chegou no preço máximo'); assert.ok(!avisoVale({ ...a, alvo: true }, i(99.5, 99), '2027-01-11'));
+});
+
+test('outro nome do produto: aceita o sinônimo inteiro, não o parente', () => {
+  assert.equal(outroNome('Geladeira inox').termo, 'refrigerador inox'); assert.equal(outroNome('Máquina de lavar 12 kg').termo, 'lavadora de roupas 12 kg'); assert.equal(outroNome('Lava-louças 8 serviços').termo, 'lavadora de loucas 8 servicos'); assert.equal(outroNome('Tábua de corte'), null);
+  const serve = (nome, titulo) => ofertaServe({ nome }, of(titulo, 900));
+  assert.ok(serve('Guarda-roupa casal', 'Roupeiro Casal 6 Portas')); assert.ok(serve('Máquina de lavar 12kg', 'Lavadora de Roupas Electrolux 12kg')); assert.ok(serve('Air fryer 4L', 'Fritadeira sem Óleo Mondial 4L'));
+  assert.ok(!serve('Máquina de lavar', 'Lavadora de Louças 8 Serviços')); assert.ok(!serve('Máquina de lavar', 'Lavadora de Alta Pressão')); assert.ok(!serve('Geladeira', 'Borracha para refrigerador'));
+});
+test('Google: segunda busca só quando vem pouco, há outro nome e foi pedida', async () => {
+  const vistos = [], http = quantas => async ({ url }) => { const q = new URL(url).searchParams.get('q'); vistos.push(q); return { status: 200, texto: JSON.stringify({ shopping_results: Array.from({ length: quantas }, (_, n) => ({ product_id: q + n, title: `${q} modelo ${n}`, extracted_price: 3000 + n, price: 'R$ 3.000', source: 'Loja ' + n, product_link: 'https://l.com.br/' + n })) }) }; };
+  const busca = async (nome, quantas, segunda) => { vistos.length = 0; const r = await buscarOfertas({ nome }, { serpapi: 'c' }, { http: http(quantas), fontes: ['google'], segunda }); assert.equal(r.google, vistos.length); return [r.ofertas.length, ...vistos]; };
+  assert.deepEqual(await busca('Geladeira', 2, true), [4, 'Geladeira', 'refrigerador']); assert.deepEqual(await busca('Geladeira', 6, true), [6, 'Geladeira']);
+  assert.deepEqual(await busca('Geladeira', 2, false), [2, 'Geladeira']); assert.deepEqual(await busca('Tábua', 2, true), [2, 'Tábua']);
+  const falha = await buscarOfertas({ nome: 'Geladeira' }, { serpapi: 'c' }, { segunda: true, http: async () => ({ status: 429, texto: '{}' }) }); assert.equal(falha.google, 1, 'busca que falhou também conta'); assert.ok(falha.erros.google);
+});
+test('só busca preço do que falta e é acompanhado', () => {
+  assert.deepEqual([{ status: 'falta' }, { status: 'falta', acompanhar: true }, { status: 'falta', acompanhar: false }, { status: 'comprado' }, { status: 'tenho' }].map(buscaPreco), [true, true, false, false, false]);
+});
+test('lista básica: cômodos e tipos existem, e reconhece o que já está na lista', () => {
+  for (const b of BASICO) { assert.ok(COMODOS.some(c => c.id === b.comodo), b.nome); assert.ok(TIPOS.some(t => t.id === b.tipo), b.nome); assert.ok([1, 2, 3].includes(b.prioridade) && b.qtd > 0); }
+  assert.equal(new Set(BASICO.map(b => b.nome)).size, BASICO.length); assert.ok(BASICO.filter(b => b.acompanhar).length <= 25, 'cabe na busca semanal do Google');
+  const b = nome => BASICO.find(x => x.nome === nome), cobre = (nome, ...l) => !!jaCoberto(b(nome), l.map(n => ({ nome: n })));
+  assert.ok(cobre('Geladeira', 'Geladeira inox')); assert.ok(cobre('Geladeira', 'Refrigerador 400L')); assert.ok(cobre('TV', 'TV 55 polegadas')); assert.ok(!cobre('TV', 'Rack para TV')); assert.ok(!cobre('Pratos', 'Panos de prato')); assert.ok(!cobre('Sofá'));
+  assert.equal(etapaDe({}), '2'); assert.equal(etapaDe({ prioridade: 1 }), '1');
+});
+test('antes de comprar: pergunta o que importa para cada produto', () => {
+  const ids = nome => oQueConferir({ nome }).map(c => c.id);
+  assert.deepEqual(ids('Geladeira inox'), ['medida', 'passa', 'volts']); assert.deepEqual(ids('Fogão 4 bocas'), ['medida', 'gas']); assert.ok(ids('Máquina de lavar').includes('agua')); assert.ok(ids('Chuveiro elétrico').includes('fio'));
+  assert.deepEqual(ids('Jogo de cama queen'), ['colchao']); assert.deepEqual(ids('Toalha de mesa'), []); assert.deepEqual(ids('Tábua de corte'), []); assert.ok(ids('Sofá de 3 lugares').includes('montagem'));
+});
+test('quanto guardar por mês, com margem e o que já tem', () => {
+  assert.deepEqual(contaMudanca({ soma: 6000, margem: 10, guardado: 600, data: '2027-07-05' }, '2027-01-01'), { precisa: 6600, falta: 6000, dias: 185, meses: 6, porMes: 1000 });
+  assert.equal(contaMudanca({ soma: 1000, margem: 0, data: '2027-01-15' }, '2027-01-01').porMes, null); assert.equal(contaMudanca({ soma: 1000, guardado: 5000, data: '2027-06-01' }, '2027-01-01').falta, 0); assert.ok(contaMudanca({ soma: 1, data: '2026-12-01' }, '2027-01-01').dias < 0);
+});
+test('lista para mandar: nomes e quantidades, sem preço', () => {
+  assert.equal(textoLista([['Cozinha', [{ nome: 'Copos', qtd: 6, melhor: { preco: 9 }, alvo: 50 }, { nome: 'Fogão', qtd: 1 }]]]), 'Lista do apê\n\n*Cozinha*\n- Copos (6)\n- Fogão');
 });

@@ -8,11 +8,11 @@ export function criar(hoje) {
     ['Chuveiro eletrônico', 'banheiro', 'metais', 279, null, null, 265], ['Espelho com luz', 'banheiro', 'decoracao', 259, 259, null, 259], ['Cama box de casal', 'quarto', 'moveis', 1690, 1790, 1700],
     ['Guarda-roupa de 6 portas', 'quarto', 'moveis', null, null, 2200], ['Máquina de lavar 12 kg', 'lavanderia', 'eletro', 2199, 2199, null], ['Varal de teto', 'lavanderia', 'outros', 159, 159, null, 150], ['Mesa bistrô', 'varanda', 'moveis', 429, 459, null],
   ];
-  const r = { itens: {}, ofertas: {}, historico: {}, fotos: {}, analises: {}, sugestoes: {}, avisos: {}, config: { robo: { ultima: dia(2) + 'T09:12:00Z', itens: 11 } } };
+  const r = { itens: {}, ofertas: {}, historico: {}, fotos: {}, analises: {}, sugestoes: {}, avisos: {}, config: { geral: { plano: { data: dia(-100), guardado: 1500, margem: 10 } }, robo: { ultima: dia(2) + 'T09:12:00Z', itens: 11 } } };
   const lojas = ['Loja Exemplo', 'Casa Modelo', 'Mercado Fictício'];
   L.forEach(([nome, comodo, tipo, preco, antes, alvo, pago], k) => {
     const id = 'd' + k, of = preco && [0, 1, 2, 3].map(n => ({ fonte: 'demo', id: id + n, titulo: `${nome}, modelo de exemplo ${n + 1}`, preco: Math.round(preco * (1 + n * .07)), loja: lojas[(k + n) % 3], link: 'https://example.com/', em: dia(2), frete: n === 1 ? 'gratis' : null }));
-    r.itens[id] = { nome, comodo, tipo, termo: nome, qtd: 1, prioridade: k % 5 === 0 ? 1 : 2, status: pago ? 'comprado' : 'falta', alvo, obs: '', criado: 1, ...(pago ? { pago, compradoEm: dia(5 + k) } : {}), ...(preco ? { melhor: { preco, loja: of[0].loja, em: dia(2), link: of[0].link, titulo: of[0].titulo, fonte: 'demo' }, anterior: antes, precoEm: dia(2) } : {}) };
+    r.itens[id] = { nome, comodo, tipo, termo: nome, qtd: 1, prioridade: [4, 9, 11].includes(k) ? 1 : [1, 2, 3, 10, 15].includes(k) ? 3 : 2, status: nome === 'Varal de teto' ? 'tenho' : pago ? 'comprado' : 'falta', alvo, obs: '', criado: 1, ...(pago && nome !== 'Varal de teto' ? { pago, compradoEm: dia(5 + k) } : {}), ...(preco ? { melhor: { preco, loja: of[0].loja, em: dia(2), link: of[0].link, titulo: of[0].titulo, fonte: 'demo' }, anterior: antes, precoEm: dia(2) } : {}) };
     if (preco) {
       r.ofertas[id] = { lista: of, em: dia(2), erros: {} };
       const p = {}; for (let s = 9; s >= 0; s--) p[dia(2 + s * 7)] = { p: s ? Math.round((antes || preco) * (1 + Math.sin(s * 1.7 + k) * .06 + (s > 5 ? .05 : 0))) : preco, l: lojas[(k + s) % 3] };

@@ -97,6 +97,25 @@ await pg.click('[data-a=verSug]'); await pg.locator('[data-a=aprovarCom]').first
   const p = await pg.evaluate(() => { const f = Android.pagina; delete Android.pagina; document.querySelector('#folha [data-a=link]').click(); const t = document.querySelector('#aviso').textContent; Android.pagina = f; return t; }); assert.match(p, /Atualize o app/);
   await pg.click('[data-a=fechar]'); await pg.evaluate(async id => { const fb = await import('/vendor/firebase.js'); await fb.deleteDoc(fb.doc(0, 'itens', id)); }, idN);
 }
+// etapas, lista básica, já temos, conferência, data da mudança e WhatsApp
+{
+  const antes = Object.keys(await doc('itens')).length, um = async nome => Object.entries(await doc('itens')).find(([, i]) => i.nome === nome), marca = (nome, v) => pg.click(`[aria-label="${nome}: ${v}"]`);
+  await pg.click('#nav [data-t=inicio]'); assert.equal(await pg.locator('.etapa').count(), 3); await pg.click('[data-a=basico]'); assert.ok(await pg.isDisabled('[data-a=porBasico]'));
+  assert.equal(await pg.locator('[aria-label="Geladeira: Falta"]').count(), 0, 'a geladeira já está na lista');
+  await marca('Fogão 4 bocas', 'Falta'); await marca('Copos', 'Falta'); await marca('Tábua de corte', 'Já temos'); await marca('Sofá', 'Falta'); await marca('Sofá', 'Falta');
+  assert.match(await pg.textContent('[data-a=porBasico]'), /Pôr 3/); await pg.click('[data-a=porBasico]'); assert.equal(Object.keys(await doc('itens')).length, antes + 3);
+  const [idF, fogao] = await um('Fogão 4 bocas'); assert.deepEqual([fogao.status, fogao.prioridade, fogao.comodo, fogao.acompanhar], ['falta', 1, 'cozinha', true]); assert.equal((await um('Copos'))[1].acompanhar, false); assert.equal((await um('Tábua de corte'))[1].status, 'tenho');
+  await pg.click('[data-a=etapa][data-id="1"]'); assert.equal(await pg.locator('#lst .item').count(), 2); const zap = decodeURIComponent(await pg.getAttribute('[data-zap]', 'href')); assert.match(zap, /^https:\/\/wa\.me\/\?text=Lista do apê/); assert.match(zap, /- Copos \(6\)/); assert.doesNotMatch(zap, /R\$/);
+  await pg.click(`#lst [data-id="${idF}"]`); await pg.locator('.conferir input').nth(1).click(); await ate(() => Object.values(globalThis.__docs.itens).some(i => i.conferido?.includes('gas')), 'conferir'); await pg.waitForFunction(() => /1 de 2/.test(document.querySelector('.conferir').textContent));
+  await pg.click('[data-a=editar]'); await pg.fill('[name=alvo]', '1000'); assert.ok(await pg.isChecked('[name=acompanhar]')); await pg.uncheck('[name=acompanhar]'); await pg.click('#fi > .pri'); await ate(() => Object.values(globalThis.__docs.itens).some(i => i.alvo === 1000 && i.acompanhar === false && i.conferido.length === 1), 'editar sem perder a conferência'); await pg.click('[data-a=fechar]');
+  await pg.click('#nav [data-t=inicio]'); await pg.click('[data-a=planejar]'); const d = new Date(); d.setDate(d.getDate() + 125); const data = d.toLocaleDateString('sv-SE');
+  await pg.fill('#perg [name=data]', data); await pg.fill('#perg [name=guardado]', '300'); await pg.click('#pOk'); await ate(() => globalThis.__docs.config.geral?.plano?.guardado === 300, 'guardar o plano'); await pg.waitForFunction(() => /R\$\s200 por mês/.test(document.querySelector('.faixa')?.textContent));
+  await pg.click('[data-a=etapa][data-id="1"]'); await pg.click(`#lst [data-id="${idF}"]`); await pg.click('[data-a=jaTemos]'); await ate(() => Object.values(globalThis.__docs.itens).some(i => i.nome === 'Fogão 4 bocas' && i.status === 'tenho'), 'já temos'); await pg.waitForFunction(() => /já têm/.test(document.querySelector('.melhor').textContent)); assert.equal(await pg.locator('.conferir').count(), 0); await pg.click('[data-a=fechar]');
+  // Ajustes continua salvando cômodos sem apagar o plano
+  await pg.click('#nav [data-t=ajustes]'); await pg.locator('[data-a=salvarGeral]').first().click(); await ate(() => globalThis.__docs.config.geral.comodos?.length && globalThis.__docs.config.geral.plano?.guardado === 300, 'plano continua');
+  await pg.evaluate(async () => { const fb = await import('/vendor/firebase.js'); for (const [id, i] of Object.entries(globalThis.__docs.itens)) if (['Fogão 4 bocas', 'Copos', 'Tábua de corte'].includes(i.nome)) await fb.deleteDoc(fb.doc(0, 'itens', id)); });
+  await pg.click('#nav [data-t=lista]'); await pg.click('[data-a=por][data-v=comodo]');
+}
 // voltar do Android, apagar item e sair
 assert.equal(await pg.evaluate(() => onAndroidBack()), true); await pg.click('#nav [data-t=lista]'); await pg.click('#lst .item'); await pg.click('[data-a=editar]'); await pg.click('[data-a=apagarItem]'); await pg.click('#pOk'); await ate(() => Object.keys(globalThis.__docs.itens).length === 2, 'apagar');
 await pg.click('#nav [data-t=ajustes]'); await pg.click('[data-a=sair]'); await pg.waitForSelector('#login:not([hidden])');

@@ -7,7 +7,12 @@ e um **app Android** que se atualiza sozinho.
 ## O que faz
 
 - **Planta**: cada cômodo acende conforme os itens são comprados, com o que falta gastar e o orçamento de cada um.
-- **Lista** por cômodo ou por tipo, com foto, preço máximo, prioridade e quantidade.
+- **Etapas**: Para mudar, Primeiro mês e Pode esperar, com quanto falta em cada uma. A etapa é o campo `prioridade` do item (1, 2 e 3).
+- **Lista básica** pronta, por cômodo: a pessoa marca o que falta e o que já tem. Fica em `js/plano.js`. As miudezas entram sem busca automática, para não gastar o limite de buscas.
+- **Já temos**: conta como resolvido, sem virar gasto nem gastar busca.
+- **Antes de comprar**: o que conferir em cada tipo de produto (medida, voltagem, gás, elevador).
+- **Até a mudança**: com a data, a margem de frete e o que já foi guardado, mostra quanto guardar por mês.
+- **Lista** por cômodo, tipo ou etapa, com foto, preço máximo e quantidade. Dá para mandar no WhatsApp, sem preços.
 - **Cadastro por foto**: a IA separa os itens de um ambiente e busca parecidos. Eles ficam em **Fotos**, fora da lista, até você aprovar.
 - **Busca de preços** no Mercado Livre, na Shopee e em outras lojas brasileiras, com conferência da IA para tirar peças e acessórios.
 - **Acompanhar pelo link**: na loja, use Compartilhar e escolha o Compras do Apê, ou cole o link no item.
@@ -23,7 +28,7 @@ e um **app Android** que se atualiza sozinho.
 | Shopee | API oficial de afiliados | depende da aprovação do cadastro de afiliado |
 | Americanas, Telhanorte, Compra Certa, Brastemp, Consul, Electrolux, Obramax, WebContinental, Lojas MM, Oster, Cadence, Karsten, Preçolândia, Sam's Club (preço de sócio), Casa Tema, Zona Criativa, Docol, Altenburg, Döhler, Teka, Trussardi, Panasonic, Elgin, Esmaltec, KitchenAid, Walita, Multilaser, WAP | busca pública da própria loja (plataforma VTEX), sem chave | só entram lojas cujo robots.txt permite; ver `js/lojas.js` |
 | Qualquer loja, pelo link | lê o preço que a página publica (JSON-LD), só do produto que você escolheu | lojas que bloqueiam ou pedem para robôs não lerem ficam de fora |
-| Outras lojas | Google Shopping do Brasil, pela SerpApi | plano grátis de 250 buscas por mês; o robô usa toda semana com até 25 itens; acima disso, a cada 15 dias |
+| Outras lojas | Google Shopping do Brasil, pela SerpApi | plano grátis de 250 buscas por mês; o robô usa toda semana com até 25 itens; acima disso, a cada 15 dias. Quando vem pouca oferta, tenta uma segunda busca com outro nome do produto (geladeira e refrigerador) |
 
 A IA (Gemini) nunca informa preço: só lê fotos, entende pedidos, confere títulos e compara a foto do item com a de cada oferta (as de aparência diferente vão para o fim e não contam como melhor preço). Frete, cupom e Pix podem mudar o valor na loja.
 
