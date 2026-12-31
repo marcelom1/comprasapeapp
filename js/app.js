@@ -94,17 +94,33 @@ async function comparar(item, res, antes) {
   const foto = (item.temFoto && (await S.ler('fotos', item.id))?.img) || item.mini || null;
   return P.compararCom(item, res, antes, foto, chaveIA() && window.Android?.imagem ? (ft, l) => IA.compararFoto(chaveIA(), item, ft, l, baixar) : null);
 }
-async function atualizarItem(id, segunda) {
+async function atualizarItem(id, segunda, fontes) {
   tarefa(id, { fase: 'item' });
-  try { return await buscarItem(id, segunda); } finally { tarefa(id, null); }
+  try { return await buscarItem(id, segunda, fontes); } finally { tarefa(id, null); }
 }
-async function buscarItem(id, segunda) {
-  const item = S.dados.itens[id], achou = await procurar(item, undefined, segunda), antes = await S.ler('ofertas', id), res = await comparar(item, achou, antes);
+async function buscarItem(id, segunda, fontes) {
+  const item = S.dados.itens[id], achou = await procurar(item, fontes, segunda), antes = await S.ler('ofertas', id), res = await comparar(item, achou, antes);
+  if (!S.dados.itens[id]) return { ...res, achou: 0 };      // apagado durante a busca
   const g = P.consolidar(item, antes, res, hoje());
   S.salvar('ofertas', id, g.oferta, true);
   if (g.item) S.salvar('itens', id, g.item);
   if (g.ponto) S.salvar('historico', id, { pontos: { [hoje()]: g.ponto } });
   return { ...res, achou: g.oferta.lista.length };
+}
+/** Primeira busca dos itens que entraram sem preço (lista básica, ou app fechado no meio), dois por vez. Sem o Google Shopping, para não gastar o limite: ele entra com o robô. */
+async function buscarSemPreco() {
+  const fontes = P.fontesProntas(chaves(), { diretas: diretas() }).filter(f => f !== 'google');
+  if (S.demo || tarefas.has('novos') || !fontes.length) return;
+  const fila = itens().filter(i => P.buscaPreco(i) && !i.precoEm && !tarefas.has(i.id) && i.por === S.quem()).map(i => i.id), total = fila.length; if (!total) return;
+  let feitos = 0, falhas = 0, achou = 0; tarefa('novos', { feitos, total });
+  const leva = async () => {
+    for (let id; falhas < 3 && (id = fila.shift());) {
+      if (S.dados.itens[id] && !tarefas.has(id)) try { if ((await atualizarItem(id, false, fontes)).achou) achou++; falhas = 0; } catch { falhas++; }
+      tarefa('novos', { feitos: ++feitos });
+    }
+  };
+  await Promise.all([leva(), leva()]); tarefa('novos', null);
+  avisar(falhas > 2 ? 'As lojas não responderam agora. O app tenta de novo na próxima vez que abrir.' : `Preços prontos: ${achou} de ${total} ${total === 1 ? 'item' : 'itens'} com oferta.`);
 }
 async function atualizarTodos(botao) {
   if (tarefas.has('todos')) return;
@@ -274,7 +290,8 @@ function abrirBasico() {
       S.salvar('itens', S.novoId(), { nome: b.nome, termo: b.nome, comodo: lugar(b)?.id || '', tipo: tipos().find(t => t.id === b.tipo)?.id || tipos()[0].id, qtd: b.qtd, prioridade: b.prioridade, acompanhar: b.acompanhar, alvo: null, obs: '', status: v, criado: Date.now(), por: S.quem() }, true);
     }
     fecharFolha(); ir('inicio');
-    avisar([falta ? `${falta} ${falta === 1 ? 'item entrou' : 'itens entraram'} na lista` : '', tem ? `${tem} ${tem === 1 ? 'marcado' : 'marcados'} como já têm` : ''].filter(Boolean).join(' e ') + '.' + (falta && podeBuscar() ? ' Para ver os preços agora, use Atualizar todos em Ajustes.' : ''));
+    avisar([falta ? `${falta} ${falta === 1 ? 'item entrou' : 'itens entraram'} na lista` : '', tem ? `${tem} ${tem === 1 ? 'marcado' : 'marcados'} como já têm` : ''].filter(Boolean).join(' e ') + '.' + (falta && podeBuscar() ? ' Buscando os preços.' : ''));
+    buscarSemPreco();
   };
 }
 const mini = i => imgBoa(i.mini) ? `<img class="mini" src="${esc(i.mini)}" alt="">` : `<span class="mini" aria-hidden="true">${esc((i.nome || '?')[0].toUpperCase())}</span>`;
@@ -356,6 +373,7 @@ function retomar() {
   for (const a of Object.values(S.dados.analises)) if (a.por === S.quem()) {
     if (a.estado === 'lendo' && chaveIA()) lerFoto(a.id); else if (a.estado === 'pronta') buscarSugestoes(a.id);
   }
+  buscarSemPreco();
 }
 /** Busca parecidos para cada item da foto, dois por vez. Poupa o Google Shopping: só usa se as outras acharem pouco ou se o modelo exato for conhecido. */
 async function buscarSugestoes(analise) {
@@ -693,7 +711,7 @@ const ACOES = {
   tirarRepetido: async b => { const i = S.dados.itens[b.dataset.id]; if (!i || !await perguntar('Tirar este item da lista?', `<p>${esc(i.nome)} e o histórico de preços dele somem. Não dá para desfazer.</p>`, 'Tirar')) return; apagarDeVez(i.id); avisar(`${i.nome} saiu da lista.`); folha?.redesenha?.(); },
   manterRepetidos: b => { const novos = paresDe(b.dataset.ids.split(' ')), vivos = p => p.split('+').every(id => S.dados.itens[id]); S.salvar('config', 'geral', { mantidos: [...new Set([...(geral().mantidos || []).filter(vivos), ...novos])] }); folha?.redesenha?.(); },
   foto: b => novaFoto(!!b.dataset.c), lerDeNovo: b => { if (!chaveIA()) { fecharFolha(); ir('ajustes'); return avisar('Cadastre a chave do Gemini para a IA ler a foto.'); } lerFoto(b.dataset.id); }, buscarSug: b => buscarSugestoes(b.dataset.id),
-  verTrabalho: () => { const [id] = [...tarefas.keys()]; if (!id) return; if (S.dados.itens[id]) abrirItem(id); else { fecharFolha(); ir(id === 'todos' ? 'ajustes' : 'fotos'); } }, analise: b => abrirAnalise(b.dataset.id),
+  verTrabalho: () => { const [id] = [...tarefas.keys()]; if (!id) return; if (S.dados.itens[id]) abrirItem(id); else { fecharFolha(); ir({ todos: 'ajustes', novos: 'lista' }[id] || 'fotos'); } }, analise: b => abrirAnalise(b.dataset.id),
   aprovar: b => aprovar(b.dataset.id), descartar: b => S.apagar('sugestoes', b.dataset.id),
   verSug: b => { const s = S.dados.sugestoes[b.dataset.id]; abrirFolha(s.nome, `<p class="nota">São parecidos com o da foto, não necessariamente o mesmo modelo.</p><div>${s.ofertas.map((o, k) => ofertaHtml(o).replace('</span></article>', `<button class="peq" data-a="aprovarCom" data-id="${esc(s.id)}" data-k="${k}">Pôr na lista com esta</button></span></article>`)).join('')}</div>`, { volta: s.analise }); },
   aprovarCom: b => { const s = S.dados.sugestoes[b.dataset.id], a = s.analise; aprovar(s.id, s.ofertas[+b.dataset.k]); abrirAnalise(a); },
