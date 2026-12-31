@@ -200,8 +200,8 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var
 
 /* escolhas da IA */
 .escolhas ol{list-style:none;margin:12px 0;padding:0;counter-reset:e}
-.escolhas li{counter-increment:e;position:relative;padding:12px 0 12px 36px;border-top:1.5px solid var(--traco)}
-.escolhas li::before{content:counter(e);position:absolute;left:0;top:12px;font-weight:700;font-size:20px;line-height:1.2}
+.escolhas ol li{counter-increment:e;position:relative;padding:12px 0 12px 36px;border-top:1.5px solid var(--traco)}
+.escolhas ol li::before{content:counter(e);position:absolute;left:0;top:12px;font-weight:700;font-size:20px;line-height:1.2}
 .escolhas h3,.escolhas li p{margin:0 0 4px}
 .escolhas li a{display:inline-flex;align-items:center;min-height:44px}
 
@@ -209,3 +209,4 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var
 .escolha .item{border-bottom:0}
 .escolha p{margin:0}
 .escolhas{margin-top:20px;scroll-margin-top:70px}
+.escolhas details ul{margin:0;padding-left:20px}

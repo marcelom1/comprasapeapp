@@ -361,6 +361,7 @@ test('a IA explica a escolha sem inventar preço, e resposta torta não quebra',
     resp = { resumo: 'Veja o tamanho. Custa R$ 100.', produtos: [{ nome: 'Varal Mor', marca: 'null', modelo: null, termo: 'varal de chão', porque: 'É firme. Sai por R$ 99.', atencao: 'nenhum', anuncio: 0 }, { nome: 'Repetido', termo: 'Varal de Chão', porque: 'x' }, { nome: 'Sem motivo', termo: 'z' }, null] };
     const r = await escolherMelhores('k', { nome: 'Varal' }, [{ fonte: 'ml', id: 'a', titulo: 'Varal A', loja: 'L', preco: 99 }], { peso: 'qualidade', pedido: 'cabe em 60 cm' });
     assert.equal(r.resumo, 'Veja o tamanho.'); assert.equal(r.lista.length, 1); assert.equal(r.lista[0].porque, 'É firme.'); assert.equal(r.lista[0].marca, null); assert.equal(r.lista[0].atencao, null); assert.equal(r.lista[0].ref.id, 'a'); assert.match(corpo, /durabilidade/); assert.match(corpo, /cabe em 60 cm/);
+    assert.match(corpo, /Varal A/); const livre = await escolherMelhores('k', { nome: 'Varal' }, null, { semLoja: ['Varal Raro'] }); assert.equal(livre.lista[0].ref, null, 'escolha livre não aponta anúncio'); assert.ok(!/an[uú]ncio/i.test(corpo), 'nem fala em anúncios'); assert.match(corpo, /Varal Raro/);
     for (resp of [{}, { produtos: 'x' }, []]) await assert.rejects(escolherMelhores('k', { nome: 'V' }, []), /não conseguiu indicar/);
   } finally { globalThis.fetch = real; }
 });
