@@ -3,7 +3,7 @@
 //   ofertas/<id>     ofertas da última busca de cada item {lista, em, erros}
 //   historico/<id>   um preço por dia de busca {pontos: {'AAAA-MM-DD': {p, l, e?}}}
 //   fotos/<id>       foto grande (WebP ou JPEG em data URL) de um item ou de um ambiente
-//   analises/<id>    foto de ambiente que a IA separou {comodo, em, mini}
+//   analises/<id>    foto de ambiente que a IA separou {comodo, em, mini, por, estado: lendo|pronta|erro, lendoEm, erro}
 //   sugestoes/<id>   itens achados nas fotos, fora da lista principal até a pessoa aprovar
 //   avisos/<id>      quedas de preço
 //   config/geral {comodos, tipos} · config/chaves (lojas) · config/robo (última atualização)

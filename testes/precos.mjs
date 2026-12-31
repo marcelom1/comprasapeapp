@@ -292,3 +292,7 @@ test('modelo exato: reconhece o código e não confunde com medida', () => {
   for (const t of ['geladeira Brastemp BRO78AK 486L inox', 'TV Samsung UN55DU7700', 'cooktop BDD62AE']) assert.ok(temModelo(t), t);
   for (const t of ['geladeira inox 486L 220V', 'sofá 3 lugares', 'TV 55 polegadas', 'air fryer 4L', 'guarda-roupa 6 portas']) assert.ok(!temModelo(t), t);
 });
+test('foto: pensa pouco para responder rápido, e repete sem a opção se o modelo não aceitar', async () => {
+  const antes = globalThis.fetch, cfg = []; globalThis.fetch = async (u, op) => { const g = JSON.parse(op.body).generationConfig; cfg.push(g.thinkingConfig?.thinkingLevel || null); return g.thinkingConfig ? { ok: false, status: 400, json: async () => ({ error: { message: 'Thinking level is not supported for this model.' } }) } : { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: '[]' }] } }] }) }; };
+  try { assert.deepEqual(await perguntar('k', [], { foto: true }), []); assert.deepEqual(cfg, ['low', null]); cfg.length = 0; await perguntar('k', []); assert.deepEqual(cfg, [null], 'nas perguntas de texto nada muda'); } finally { globalThis.fetch = antes; }
+});

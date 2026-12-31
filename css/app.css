@@ -45,6 +45,9 @@ td{font-variant-numeric:tabular-nums}
 .topo{position:sticky;top:0;z-index:5;background:var(--papel);padding:calc(12px + env(safe-area-inset-top)) 0 10px}
 .topo .larg{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
 #situacao{font-size:14px;color:var(--fraca)}
+/* trabalhando em segundo plano */
+.gira{display:inline-block;width:15px;height:15px;margin-right:8px;vertical-align:-2px;border:3px solid var(--traco);border-top-color:var(--acao);border-radius:50%}
+.trabalho{min-height:32px;margin-block:-6px;padding:0;border:0;background:none;font-size:14px;white-space:nowrap}
 main{padding-bottom:calc(var(--nav) + env(safe-area-inset-bottom) + 28px)}
 .tela{padding-top:6px}
 
@@ -173,4 +176,5 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var
 .login-planta{display:grid;grid-template-columns:5fr 3fr;grid-template-rows:88px 64px;gap:6px;padding:6px;background:var(--parede);margin-bottom:10px}
 .login-planta i{background:var(--papel)}.login-planta i:nth-child(1){background:var(--luz-forte)}
 @media (min-width:640px){.planta{grid-auto-rows:104px}.acoesfoto{grid-template-columns:auto auto 1fr}}
-@media (prefers-reduced-motion:no-preference){.comodo{transition:background .3s}}
+@keyframes girar{to{transform:rotate(1turn)}}
+@media (prefers-reduced-motion:no-preference){.gira{animation:girar .9s linear infinite}.comodo{transition:background .3s}}

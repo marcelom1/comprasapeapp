@@ -61,11 +61,16 @@ await pg.click('[data-a=comprei]'); await pg.fill('#perg [name=v]', '1.234,56');
 await pg.click('[data-a=fechar]');
 // foto: separa, busca parecidos e só entra na lista o que for aprovado
 await pg.click('#nav [data-t=fotos]'); const [esc] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('[data-a=foto]:not([data-c])')]); await esc.setFiles(raiz + 'icon-512.png');
-// a IA não acha nada: o motivo fica na tela, e dá para tentar de novo com a mesma foto; se demora, dá para cancelar
-globalThis.modoFoto = 'vazia'; await pg.click('#pOk'); await pg.waitForSelector('[data-a=lerDeNovo]'); assert.match(await pg.textContent('#folha .erro'), /não achou nenhum item/); assert.ok(await pg.isVisible('#folha .fotog'));
-globalThis.modoFoto = 'lenta'; await pg.click('[data-a=lerDeNovo]'); await pg.waitForSelector('#prog'); await pg.click('#folha .corpo [data-a=fechar]'); await pg.waitForTimeout(300); assert.ok(!await pg.evaluate(() => document.querySelector('#folha').open), 'cancelar fecha e nada volta a abrir'); assert.equal(Object.keys(await doc('sugestoes')).length, 0);
-globalThis.modoFoto = ''; { const [e2] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('[data-a=foto]:not([data-c])')]); await e2.setFiles(raiz + 'icon-512.png'); }
-await pg.click('#pOk'); await pg.waitForSelector('.sug'); assert.equal(await pg.locator('.sug').count(), 2); assert.equal(await pg.locator('.marca').count(), 1); assert.equal(await pg.locator('.sug h3 b').count(), 0, 'o texto da IA não vira HTML');
+// a leitura roda em segundo plano: a tela fica livre, o topo mostra o andamento e o motivo da falha fica na foto
+const foto1 = n => process.env.FOTO ? pg.screenshot({ path: process.env.FOTO + n + '.png' }) : null, cartao = re => pg.waitForFunction(s => new RegExp(s).test(document.querySelector('.analise')?.textContent), re.source);
+globalThis.modoFoto = 'vazia'; await pg.click('#pOk'); await cartao(/não achou nenhum item/); assert.ok(!await pg.evaluate(() => document.querySelector('#folha').open), 'nada abre sozinho');
+await pg.click('[data-a=analise]'); assert.match(await pg.textContent('#folha .erro'), /não achou nenhum item/); await foto1('-erro');
+globalThis.modoFoto = 'lenta'; await pg.click('[data-a=lerDeNovo]'); await pg.waitForSelector('#folha .gira'); await foto1('-lendo'); await pg.click('[data-a=fechar]'); await cartao(/está separando/); assert.match(await pg.textContent('#trabalho'), /Lendo a foto/); await foto1('-cartao');
+await pg.click('#nav [data-t=lista]'); assert.ok(await pg.isVisible('#trabalho')); await pg.click('#trabalho'); assert.ok(await pg.isVisible('.analise'), 'o indicador leva para as fotos');
+// apagar no meio cancela, e nada volta depois
+await pg.click('[data-a=analise]'); await pg.click('[data-a=apagarAnalise]'); await pg.click('#pOk'); await pg.waitForTimeout(300); assert.ok(await pg.isHidden('#trabalho')); for (const c of ['analises', 'sugestoes', 'fotos']) assert.equal(Object.keys(await doc(c)).length, 0, c);
+globalThis.modoFoto = ''; globalThis.fotos = []; { const [e2] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('[data-a=foto]:not([data-c])')]); await e2.setFiles(raiz + 'icon-512.png'); }
+await pg.click('#pOk'); await cartao(/2 itens/); await pg.click('[data-a=analise]'); await pg.waitForSelector('.sug'); assert.equal(await pg.locator('.sug').count(), 2); assert.equal(await pg.locator('.marca').count(), 1); assert.equal(await pg.locator('.sug h3 b').count(), 0, 'o texto da IA não vira HTML');
 await ate(() => Object.values(globalThis.__docs.sugestoes).every(s => s.ofertas?.length), 'buscar parecidos'); assert.equal(Object.keys(await doc('itens')).length, 1, 'nada entra na lista sozinho');
 assert.ok(globalThis.fotos[0].contents[0].parts[0].inline_data.data.length > 1000);
 { // foto em WebP, tamanho anotado e medidor em Ajustes (inclusive para foto antiga, sem o tamanho)
@@ -109,8 +114,9 @@ await pg.click('[data-a=verSug]'); await pg.locator('[data-a=aprovarCom]').first
 {
   await pg.evaluate(async () => { const fb = await import('/vendor/firebase.js'); await fb.setDoc(fb.doc(0, 'config', 'chaves'), { ...globalThis.__docs.config.chaves, serpapi: 'k' }); window.__http = []; });
   const velhas = Object.keys(await doc('analises')); await pg.click('#nav [data-t=fotos]'); globalThis.modoFoto = 'print';
-  const [e3] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('[data-a=foto]:not([data-c])')]); await e3.setFiles(raiz + 'icon-512.png'); await pg.click('#pOk'); await pg.waitForSelector('.sug');
+  const [e3] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('[data-a=foto]:not([data-c])')]); await e3.setFiles(raiz + 'icon-512.png'); await pg.click('#pOk'); await cartao(/2 itens/); await pg.locator('.analise').first().click(); await pg.waitForSelector('.sug'); await foto1('-itens');
   await ate(() => Object.values(globalThis.__docs.sugestoes).filter(s => /Geladeira B|Gaveteiro/.test(s.nome) && s.buscado).length === 2, 'buscar o modelo');
+  await pg.waitForFunction(() => document.querySelector('#trabalho').hidden); assert.equal(Object.values(await doc('analises')).filter(a => a.estado === 'pronta').length, 2);
   assert.deepEqual(await pg.evaluate(() => window.__http.filter(u => u.includes('serpapi')).map(u => new URL(u).searchParams.get('q'))), ['geladeira Brastemp BRO78AK']);
   globalThis.modoFoto = ''; await pg.click('[data-a=fechar]');
   await pg.evaluate(async velhas => { const fb = await import('/vendor/firebase.js'), D = globalThis.__docs; for (const id of Object.keys(D.analises)) if (!velhas.includes(id)) { for (const s of Object.keys(D.sugestoes)) if (D.sugestoes[s].analise === id) await fb.deleteDoc(fb.doc(0, 'sugestoes', s)); await fb.deleteDoc(fb.doc(0, 'fotos', id)); await fb.deleteDoc(fb.doc(0, 'analises', id)); } await fb.setDoc(fb.doc(0, 'config', 'chaves'), { ...D.config.chaves, serpapi: null }); }, velhas);
@@ -137,4 +143,15 @@ await pg.click('[data-a=verSug]'); await pg.locator('[data-a=aprovarCom]').first
 // voltar do Android, apagar item e sair
 assert.equal(await pg.evaluate(() => onAndroidBack()), true); await pg.click('#nav [data-t=lista]'); await pg.click('#lst .item'); await pg.click('[data-a=editar]'); await pg.click('[data-a=apagarItem]'); await pg.click('#pOk'); await ate(() => Object.keys(globalThis.__docs.itens).length === 2, 'apagar');
 await pg.click('#nav [data-t=ajustes]'); await pg.click('[data-a=sair]'); await pg.waitForSelector('#login:not([hidden])');
+// o app fechou no meio: ao abrir, continua a leitura e os preços desta conta, e só avisa sobre a foto interrompida da outra pessoa
+{
+  const mini = 'data:image/webp;base64,' + (await readFile(raiz + 'icon-192.png')).toString('base64').slice(0, 40), img = 'data:image/png;base64,' + (await readFile(raiz + 'icon-192.png')).toString('base64');
+  globalThis.modoFoto = ''; await pg.evaluate(([mini, img]) => sessionStorage.setItem('semente', JSON.stringify({ fotos: { f1: { img } }, config: {}, itens: {}, avisos: {},
+    analises: { f1: { em: '2027-01-03', mini, por: 'Teste', estado: 'lendo', lendoEm: 1, kb: 1 }, f2: { em: '2027-01-02', mini, por: 'Teste', estado: 'pronta', kb: 1 }, f3: { em: '2027-01-01', mini, por: 'Outra', estado: 'lendo', lendoEm: 1, kb: 1 } },
+    sugestoes: { 'f2-0': { analise: 'f2', ordem: 1, nome: 'Vaso', termo: 'vaso', descricao: '', comodo: 'sala', tipo: 'decoracao', qtd: 1 } } })), [mini, img]);
+  await pg.addInitScript(() => { const s = sessionStorage.getItem('semente'); if (s) globalThis.__docs = JSON.parse(s); });
+  await pg.reload(); await pg.click('[data-a=entrar]'); await pg.waitForSelector('#nav:not([hidden])');
+  await ate(() => globalThis.__docs.analises.f1.estado === 'pronta' && Object.values(globalThis.__docs.sugestoes).filter(s => s.analise === 'f1' && s.buscado).length === 2 && globalThis.__docs.sugestoes['f2-0'].buscado, 'continuar de onde parou');
+  await pg.click('#nav [data-t=fotos]'); assert.match(await pg.locator('.analise').nth(2).textContent(), /interrompida/); assert.equal((await doc('analises', 'f3')).estado, 'lendo');
+}
 assert.deepEqual(erros, []); console.log('Telas: tudo certo'); await nav.close(); srv.close();

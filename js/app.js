@@ -30,6 +30,17 @@ const porComprar = l => l.reduce((s, i) => s + (unitario(i) || 0) * (i.qtd || 1)
 const unitario = i => i.escolhida?.preco ?? i.melhor?.preco ?? i.alvo ?? null;
 const nomeDe = (l, id) => l.find(x => x.id === id)?.nome || 'Sem lugar';
 
+// ================= trabalho em segundo plano =================
+// id da foto ou do item, ou 'todos' => { fase, feitos, total }. Só deste aparelho: o que precisa continuar depois fica no banco.
+const tarefas = new Map(), gira = '<i class="gira" aria-hidden="true"></i>';
+function tarefa(id, t) { if (t) tarefas.set(id, { ...tarefas.get(id), ...t }); else tarefas.delete(id); if (!$('#app').hidden) desenhar(); }
+/** O indicador do topo, visível em qualquer tela. */
+function mostrarTrabalho() {
+  const l = [...tarefas.values()], conta = l.filter(t => t.total), f = conta.reduce((s, t) => s + t.feitos, 0), n = conta.reduce((s, t) => s + t.total, 0);
+  const e = $('#trabalho'), texto = l.some(t => t.fase === 'lendo') ? 'Lendo a foto' : n ? `Preços, ${f} de ${n}` : l.length ? 'Buscando preços' : '';
+  e.hidden = !texto; $('#situacao').hidden = !!texto; if (e.dataset.t !== texto) { e.dataset.t = texto; e.innerHTML = gira + esc(texto); }
+}
+
 // ================= avisos e perguntas =================
 function avisar(t) { const e = $('#aviso'); e.textContent = t; e.hidden = false; clearTimeout(avisar.t); avisar.t = setTimeout(() => e.hidden = true, 4500); }
 function perguntar(titulo, corpo, ok) {
@@ -48,10 +59,13 @@ async function comEspera(botao, texto, fn) {
 // ================= rede (a parte nativa busca nas lojas; o navegador comum é barrado por elas) =================
 const pedidos = new Map();
 window.onHttp = (id, status, texto) => { const p = pedidos.get(id); pedidos.delete(id); p?.(status ? { status, texto } : null); };
+// a parte nativa atende 4 pedidos por vez: a espera na fila não pode contar como loja que não respondeu
+let vagas = 4; const espera = [];
+async function naVez(f) { if (vagas) vagas--; else await new Promise(ok => espera.push(ok)); try { return await f(); } finally { const p = espera.shift(); p ? p() : vagas++; } }
 async function http({ url, method = 'GET', headers = {}, body = null, pagina = false }) {
   if (window.Android?.http) {
     const id = S.novoId(), p = JSON.stringify({ url, method, headers, body });
-    const r = await new Promise(ok => { pedidos.set(id, ok); setTimeout(() => window.onHttp(id, 0, ''), 40000); pagina ? Android.pagina(id, p) : Android.http(id, p); });
+    const r = await naVez(() => new Promise(ok => { pedidos.set(id, ok); setTimeout(() => window.onHttp(id, 0, ''), 40000); pagina ? Android.pagina(id, p) : Android.http(id, p); }));
     if (!r) throw new Error('sem resposta'); return r;
   }
   const r = await fetch(url, { method, headers, body }); return { status: r.status, texto: await r.text() };
@@ -72,13 +86,17 @@ async function procurar(item, fontes, segunda) {
   return r;
 }
 /** Baixa a foto de um anúncio pela parte nativa (app 1.0.5 em diante). */
-const baixar = url => new Promise(ok => { const id = S.novoId(); pedidos.set(id, r => ok(r?.status === 200 ? r.texto : null)); setTimeout(() => window.onHttp(id, 0, ''), 25000); Android.imagem(id, url); });
+const baixar = url => naVez(() => new Promise(ok => { const id = S.novoId(); pedidos.set(id, r => ok(r?.status === 200 ? r.texto : null)); setTimeout(() => window.onHttp(id, 0, ''), 25000); Android.imagem(id, url); }));
 /** A foto do item manda: as ofertas com aparência diferente vão para o fim. */
 async function comparar(item, res, antes) {
   const foto = (item.temFoto && (await S.ler('fotos', item.id))?.img) || item.mini || null;
   return P.compararCom(item, res, antes, foto, chaveIA() && window.Android?.imagem ? (ft, l) => IA.compararFoto(chaveIA(), item, ft, l, baixar) : null);
 }
 async function atualizarItem(id, segunda) {
+  tarefa(id, { fase: 'item' });
+  try { return await buscarItem(id, segunda); } finally { tarefa(id, null); }
+}
+async function buscarItem(id, segunda) {
   const item = S.dados.itens[id], achou = await procurar(item, undefined, segunda), antes = await S.ler('ofertas', id), res = await comparar(item, achou, antes);
   const g = P.consolidar(item, antes, res, hoje());
   S.salvar('ofertas', id, g.oferta, true);
@@ -87,11 +105,13 @@ async function atualizarItem(id, segunda) {
   return { ...res, achou: g.oferta.lista.length };
 }
 async function atualizarTodos(botao) {
-  const l = itens().filter(P.buscaPreco); let n = 0, falhas = 0;
+  if (tarefas.has('todos')) return;
+  const l = itens().filter(P.buscaPreco); let n = 0, falhas = 0; tarefa('todos', { feitos: 0, total: l.length });
   await comEspera(botao, 'Buscando', async mostra => {
-    for (const i of l) { mostra(`${++n} de ${l.length}`); try { await atualizarItem(i.id); } catch (e) { if (++falhas === 3 && falhas === n) throw e; } }
+    for (const i of l) { mostra(`${++n} de ${l.length}`); tarefa('todos', { feitos: n - 1 }); try { await atualizarItem(i.id); } catch (e) { if (++falhas === 3 && falhas === n) throw e; } }
     avisar(falhas ? `Atualizado, mas ${falhas} ${falhas === 1 ? 'item ficou' : 'itens ficaram'} sem resposta.` : 'Preços atualizados.');
   });
+  tarefa('todos', null);
 }
 
 // ================= imagens =================
@@ -124,7 +144,7 @@ function escolherFoto(camera) {
 // ================= telas =================
 function desenhar() {
   $('#login').hidden = true; $('#app').hidden = $('#nav').hidden = false;
-  $('#situacao').textContent = S.situacao();
+  $('#situacao').textContent = S.situacao(); mostrarTrabalho();
   for (const t of ['inicio', 'lista', 'fotos', 'ajustes']) $('#t-' + t).hidden = t !== tela;
   document.querySelectorAll('#nav [data-t]').forEach(b => b.dataset.t === tela ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   const n = Object.values(S.dados.sugestoes).length; $('#nSug').hidden = !n; $('#nSug').textContent = n;
@@ -132,6 +152,7 @@ function desenhar() {
   if (tela === 'ajustes' && $('#t-ajustes').contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
   ({ inicio: telaInicio, lista: telaLista, fotos: telaFotos, ajustes: telaAjustes })[tela]();
   if (folha?.redesenha) folha.redesenha();
+  if (!retomou) setTimeout(retomar, 0);
   if (!olhouLink || recebido) { olhouLink = true; setTimeout(window.onCompartilhado, 0); }
 }
 function ir(t) { tela = t; desenhar(); scrollTo(0, 0); }
@@ -236,11 +257,11 @@ function telaLista() {
 
 // ---- fotos ----
 function telaFotos() {
-  const an = Object.values(S.dados.analises).sort((a, b) => b.em.localeCompare(a.em)), sg = Object.values(S.dados.sugestoes);
+  const an = Object.values(S.dados.analises).sort((a, b) => b.em.localeCompare(a.em));
   $('#t-fotos').innerHTML = `<h2>Cadastrar por foto</h2><p class="nota" style="margin-top:6px">Mande a foto de um ambiente ou o print de um produto numa loja. A IA separa os itens, busca parecidos nas lojas e deixa tudo aqui. Só entra na sua lista o que você escolher.</p>
     <div class="acoesfoto"><button class="pri" data-a="foto" data-c="1">Tirar foto</button><button data-a="foto">Escolher da galeria</button></div>
     ${chaveIA() || S.demo ? '' : '<p class="nota" style="margin-top:12px">Falta a chave grátis do Gemini para a IA ler as fotos. <a href="#" data-a="ir" data-t="ajustes">Cadastrar em Ajustes</a></p>'}
-    <div class="bloco">${an.length ? `<h2>Suas fotos</h2><div>${an.map(a => { const n = sg.filter(s => s.analise === a.id).length; return `<button class="analise" data-a="analise" data-id="${esc(a.id)}"><img src="${esc(imgBoa(a.mini) || '')}" alt=""><span><b>${esc(a.comodo ? nomeDe(comodos(), a.comodo) : 'Ambiente')}</b><br><span class="nota">${n ? `${n} ${n === 1 ? 'item esperando' : 'itens esperando'} você decidir` : 'Tudo decidido'}</span></span></button>`; }).join('')}</div>` : ''}</div>`;
+    <div class="bloco">${an.length ? `<h2>Suas fotos</h2><div>${an.map(a => { const s = andamento(a); return `<button class="analise" data-a="analise" data-id="${esc(a.id)}"><img src="${esc(imgBoa(a.mini) || '')}" alt=""><span><b>${esc(a.comodo ? nomeDe(comodos(), a.comodo) : 'Ambiente')}</b><br><span class="${s.falhou ? 'erro' : 'nota'}">${s.gira ? gira : ''}${esc(s.texto)}</span></span></button>`; }).join('')}</div>` : ''}</div>`;
 }
 async function novaFoto(camera) {
   if (S.demo) return avisar('Na demonstração a IA fica desligada. Abra a foto de exemplo abaixo.');
@@ -248,52 +269,79 @@ async function novaFoto(camera) {
   const img = await escolherFoto(camera); if (!img) return;
   const r = await perguntar('De qual cômodo é?', `<label>Cômodo<select name="c"><option value="">A IA decide item por item</option>${comodos().map(c => `<option value="${esc(c.id)}">${esc(c.nome)}</option>`).join('')}</select></label><p class="nota" style="margin-top:10px">A foto vai para o Gemini, do Google. No plano grátis o Google pode guardar e analisar o que recebe, então evite fotos com pessoas ou documentos.</p>`, 'Separar itens');
   if (!r) return;
-  lerFoto(grande(img), r.c || null);
+  // a foto fica guardada desde o começo: se o app fechar no meio, dá para continuar de onde parou
+  const foto = grande(img), id = S.novoId(), base = await abrirImg(foto);
+  S.salvar('fotos', id, { img: foto }, true);
+  S.salvar('analises', id, { em: new Date().toISOString(), comodo: r.c || null, mini: reduzir(base, 240, .7), kb: kbDe(foto), por: S.quem(), estado: 'lendo', lendoEm: Date.now(), erro: null }, true);
+  lerFoto(id, foto); ir('fotos'); avisar('A IA está lendo a foto. Pode continuar usando o app.');
 }
-async function lerFoto(foto, comodo) {
-  const id = S.novoId(), ctrl = new AbortController(), img = `<img class="fotog" src="${foto}" alt="Foto enviada">`;
-  abrirFolha('Lendo a foto', `${img}<p id="prog" role="status">A IA está separando os itens. Costuma levar alguns segundos, e no máximo 2 minutos.</p><div><button data-a="fechar">Cancelar</button></div>`, { fecha: () => ctrl.abort() });
-  const eu = folha;
+/** Separa os itens em segundo plano. O resultado, ou o motivo da falha, fica na própria foto. */
+async function lerFoto(id, foto) {
+  if (tarefas.has(id) || !S.dados.analises[id]) return;
+  const ctrl = new AbortController(), existe = () => !ctrl.signal.aborted && S.dados.analises[id];
+  if (S.dados.analises[id].estado !== 'lendo') S.salvar('analises', id, { estado: 'lendo', lendoEm: Date.now(), erro: null });
+  tarefa(id, { fase: 'lendo', ctrl });
   try {
-    const achados = await IA.separarItens(chaveIA(), foto, comodos(), tipos(), comodo, ctrl.signal);
-    if (folha !== eu) return;                 // cancelou enquanto a IA lia
+    foto ||= (await S.ler('fotos', id))?.img; if (!foto) throw new Error('Não consegui abrir a foto guardada. Apague e mande de novo.');
+    const achados = await IA.separarItens(chaveIA(), foto, comodos(), tipos(), S.dados.analises[id]?.comodo || null, ctrl.signal);
+    if (!existe()) return;                    // apagaram a foto enquanto a IA lia
     if (!achados.length) throw new Error('A IA não achou nenhum item para comprar nesta imagem.');
     const base = await abrirImg(foto);
-    S.salvar('fotos', id, { img: foto }, true);
-    S.salvar('analises', id, { em: new Date().toISOString(), comodo, mini: reduzir(base, 240, .7), kb: kbDe(foto), por: S.quem() }, true);
     achados.forEach((a, k) => {
       S.salvar('sugestoes', `${id}-${k}`, { ...a, analise: id, ordem: k + 1, mini: a.caixa ? reduzir(base, 240, .76, areaDoItem(a.caixa, base.naturalWidth, base.naturalHeight)) : null }, true);
     });
-    abrirAnalise(id);
-    if (podeBuscar()) buscarSugestoes(id);
+    S.salvar('analises', id, { estado: 'pronta' });
+    avisar(`${achados.length} ${achados.length === 1 ? 'item separado' : 'itens separados'} da foto.${podeBuscar() ? ' Buscando os preços.' : ''}`);
   } catch (e) {
-    if (folha !== eu) return;
-    // o motivo fica na tela, com a foto pronta para tentar de novo
-    abrirFolha('Não consegui ler a foto', `${img}<p class="erro" role="alert">${esc(e.message)}</p><div class="linha"><button class="pri" data-a="lerDeNovo">Tentar de novo</button><button data-a="novo">Cadastrar pelo nome</button></div>`);
-    folha.denovo = () => lerFoto(foto, comodo);
+    if (!existe()) return;
+    S.salvar('analises', id, { estado: 'erro', erro: e.message }); avisar('Não consegui ler a foto. Veja o motivo em Fotos.'); return;
+  } finally { tarefa(id, null); }
+  buscarSugestoes(id);
+}
+/** O que mostrar em cada foto: {texto, gira, falhou}. */
+function andamento(a) {
+  const t = tarefas.get(a.id), n = sugestoesDe(a.id).length;
+  if (t?.fase === 'lendo') return { gira: true, texto: 'A IA está separando os itens' };
+  if (t) return { gira: true, texto: `${n} ${n === 1 ? 'item' : 'itens'}. Buscando preços, ${t.feitos} de ${t.total}` };
+  if (a.estado === 'lendo') return a.por !== S.quem() && Date.now() - a.lendoEm < 180000 ? { gira: true, texto: 'Lendo em outro celular' } : { falhou: true, texto: 'A leitura foi interrompida.' };
+  if (a.estado === 'erro') return { falhou: true, texto: a.erro };
+  return { texto: n ? `${n} ${n === 1 ? 'item esperando' : 'itens esperando'} você decidir` : 'Tudo decidido' };
+}
+/** Se o app fechou no meio, continua as fotos desta conta na próxima abertura. Uma vez por abertura. */
+let retomou = false;
+function retomar() {
+  if (retomou || S.demo) return; retomou = true;
+  for (const a of Object.values(S.dados.analises)) if (a.por === S.quem()) {
+    if (a.estado === 'lendo' && chaveIA()) lerFoto(a.id); else if (a.estado === 'pronta') buscarSugestoes(a.id);
   }
 }
-/** Busca parecidos para cada item da foto. Poupa o Google Shopping: só usa se as outras acharem pouco ou se o modelo exato for conhecido. */
+/** Busca parecidos para cada item da foto, dois por vez. Poupa o Google Shopping: só usa se as outras acharem pouco ou se o modelo exato for conhecido. */
 async function buscarSugestoes(analise) {
-  for (const s of sugestoesDe(analise)) {
-    if (!S.dados.sugestoes[s.id] || s.ofertas?.length) continue;
-    try {
-      const prontas = P.fontesProntas(chaves(), { diretas: diretas() }), sem = prontas.filter(f => f !== 'google');
-      let r = sem.length ? await procurar(s, sem).catch(() => null) : null;
-      if (((r?.ofertas.length || 0) < 4 || P.temModelo(s.termo)) && prontas.includes('google')) { const g = await procurar(s, ['google']).catch(e => { if (!r) throw e; return { ofertas: [] }; }); r = { ofertas: [...(r?.ofertas || []), ...g.ofertas].sort((a, b) => a.preco - b.preco) }; }
-      const c = await comparar(s, { ofertas: r?.ofertas || [] }, null);
-      if (S.dados.sugestoes[s.id]) S.salvar('sugestoes', s.id, { ofertas: c.ofertas.slice(0, 6), fotoV: c.fotoV, notas: c.notas, buscado: hoje() });
-    } catch (e) { avisar(e.message); return; }
-  }
+  const fila = sugestoesDe(analise).filter(s => !s.buscado && !s.ofertas?.length), total = fila.length; let feitos = 0, falha = null;
+  if (!total || !podeBuscar() || tarefas.has(analise)) return;
+  tarefa(analise, { fase: 'precos', feitos, total });
+  const prontas = P.fontesProntas(chaves(), { diretas: diretas() }), sem = prontas.filter(f => f !== 'google'), google = prontas.includes('google');
+  const um = async s => {
+    let r = google && P.temModelo(s.termo) ? await procurar(s, prontas) : sem.length ? await procurar(s, sem).catch(e => { if (!google) throw e; return null; }) : null;
+    if ((r?.ofertas.length || 0) < 4 && google && !r?.ok.includes('google')) { const g = await procurar(s, ['google']).catch(e => { if (!r) throw e; return { ofertas: [] }; }); r = { ofertas: [...(r?.ofertas || []), ...g.ofertas].sort((a, b) => a.preco - b.preco) }; }
+    const c = await comparar(s, { ofertas: r?.ofertas || [] }, null);
+    if (S.dados.sugestoes[s.id]) S.salvar('sugestoes', s.id, { ofertas: c.ofertas.slice(0, 6), fotoV: c.fotoV, notas: c.notas, buscado: hoje() });
+  };
+  const leva = async () => { for (let s; !falha && (s = fila.shift());) { try { if (S.dados.sugestoes[s.id]) await um(s); } catch (e) { falha = e; return; } tarefa(analise, { feitos: ++feitos }); } };
+  await Promise.all([leva(), leva()]);
+  tarefa(analise, null);
+  if (falha) avisar(falha.message); else if (S.dados.analises[analise]) avisar('Preços da foto prontos.');
 }
 const sugestoesDe = a => Object.values(S.dados.sugestoes).filter(s => s.analise === a).sort((x, y) => x.ordem - y.ordem);
 async function abrirAnalise(id) {
   let foto = S.dados.analises[id]?.mini;
   const corpo = () => {
-    const l = sugestoesDe(id);
-    return `<div class="ambiente"><img src="${esc(imgBoa(foto) || '')}" alt="Foto do ambiente">${l.filter(s => s.caixa).map(s => { const [a, b, c, d] = s.caixa; return `<span class="marca" style="top:${a / 10}%;left:${b / 10}%;height:${(c - a) / 10}%;width:${(d - b) / 10}%"><i>${s.ordem}</i></span>`; }).join('')}</div>
-      ${l.length ? `<div>${l.map(s => { const o = s.ofertas?.[0]; return `<article class="sug"><span class="n">${s.ordem}</span><div><h3>${esc(s.nome)}${s.qtd > 1 ? ` (${s.qtd})` : ''}</h3><p class="nota">${esc(nomeDe(comodos(), s.comodo))}. ${esc(s.descricao)}</p>
-        <p class="num">${o ? `Parecido a partir de <b>${preco(o.preco)}</b>, ${esc(o.loja)}` : s.buscado ? 'Nenhum parecido encontrado nas lojas' : podeBuscar() ? 'Buscando parecidos' : ''}</p></div>
+    const l = sugestoesDe(id), a = S.dados.analises[id], s0 = a ? andamento(a) : { texto: '' }, lendo = !l.length && s0.gira, t = tarefas.get(id);
+    const ambiente = `<div class="ambiente"><img src="${esc(imgBoa(foto) || '')}" alt="Foto do ambiente">${l.filter(s => s.caixa).map(s => { const [a, b, c, d] = s.caixa; return `<span class="marca" style="top:${a / 10}%;left:${b / 10}%;height:${(c - a) / 10}%;width:${(d - b) / 10}%"><i>${s.ordem}</i></span>`; }).join('')}</div>`, situacao = lendo ? `<p role="status">${gira}${esc(s0.texto)}. Pode fechar e continuar usando o app: o resultado fica em Fotos.</p>` : s0.falhou ? `<p class="erro" role="alert">${esc(s0.texto)}</p><div class="linha"><button class="pri" data-a="lerDeNovo" data-id="${esc(id)}">Tentar de novo</button><button data-a="novo">Cadastrar pelo nome</button></div>` : '';
+    return `${situacao}${ambiente}
+      ${t?.total ? `<p class="nota" role="status">Buscando preços, ${t.feitos} de ${t.total}. Pode fechar e continuar usando o app.</p>` : l.some(s => !s.buscado && !s.ofertas?.length) && !t && podeBuscar() ? `<div><button class="peq" data-a="buscarSug" data-id="${esc(id)}">Buscar os preços que faltam</button></div>` : ''}
+      ${situacao ? '' : l.length ? `<div>${l.map(s => { const o = s.ofertas?.[0]; return `<article class="sug"><span class="n">${s.ordem}</span><div><h3>${esc(s.nome)}${s.qtd > 1 ? ` (${s.qtd})` : ''}</h3><p class="nota">${esc(nomeDe(comodos(), s.comodo))}. ${esc(s.descricao)}</p>
+        <p class="num">${o ? `Parecido a partir de <b>${preco(o.preco)}</b>, ${esc(o.loja)}` : s.buscado ? 'Nenhum parecido encontrado nas lojas' : t ? gira + 'Buscando preços' : ''}</p></div>
         <div class="linha"><button class="pri peq" data-a="aprovar" data-id="${esc(s.id)}">Pôr na lista</button>${s.ofertas?.length ? `<button class="peq" data-a="verSug" data-id="${esc(s.id)}">Ver parecidos</button>` : ''}<button class="perigo peq" data-a="descartar" data-id="${esc(s.id)}">Não quero</button></div></article>`; }).join('')}</div>`
         : '<p>Você já decidiu todos os itens desta foto.</p>'}
       <div><button class="perigo" data-a="apagarAnalise" data-id="${esc(id)}">Apagar esta foto</button></div>`;
@@ -331,7 +379,7 @@ function abrirItem(id) {
       <div class="melhor num">${tenho(i) ? '<span>Vocês já têm este item</span>' : comprado(i) ? `<span>Comprado${i.compradoEm ? ' em ' + dataBR(i.compradoEm) : ''}</span>${i.pago != null ? `<strong>${reais(i.pago, i.pago % 1)}</strong>` : ''}`
         : m ? `<span>${i.escolhida ? 'A oferta que você escolheu' : 'Melhor preço'}</span><strong>${preco(m.preco)}</strong><span>${esc(m.loja)}, visto em ${dataBR(m.em)}${Math.abs(dif) >= 1 ? `. <span class="${dif < 0 ? 'desceu' : 'subiu'}">${dif < 0 ? 'Caiu' : 'Subiu'} ${reais(Math.abs(dif))}</span>` : ''}</span>${i.escolhida && i.melhor?.preco < m.preco ? `<span class="nota">Há outra por ${preco(i.melhor.preco)}, ${esc(i.melhor.loja)}</span>` : ''}`
           : '<span>Ainda sem preço</span>'}</div>
-      <div class="linha">${comprado(i) ? `<button data-a="desfazer" data-id="${esc(id)}">Voltar para a lista</button>` : `<button class="pri" data-a="buscar" data-id="${esc(id)}">Buscar preços</button><button data-a="comprei" data-id="${esc(id)}">Comprei</button><button data-a="jaTemos" data-id="${esc(id)}">Já temos</button>`}<button class="limpo" data-a="editar" data-id="${esc(id)}">Editar</button></div>
+      <div class="linha">${comprado(i) ? `<button data-a="desfazer" data-id="${esc(id)}">Voltar para a lista</button>` : `<button class="pri" data-a="buscar" data-id="${esc(id)}" ${tarefas.has(id) ? 'disabled' : ''}>${tarefas.has(id) ? 'Buscando nas lojas' : 'Buscar preços'}</button><button data-a="comprei" data-id="${esc(id)}">Comprei</button><button data-a="jaTemos" data-id="${esc(id)}">Já temos</button>`}<button class="limpo" data-a="editar" data-id="${esc(id)}">Editar</button></div>
       <dl class="dados"><dt>Cômodo</dt><dd>${esc(nomeDe(comodos(), i.comodo))}</dd><dt>Tipo</dt><dd>${esc(nomeDe(tipos(), i.tipo))}</dd>${i.qtd > 1 ? `<dt>Quantidade</dt><dd>${i.qtd}</dd>` : ''}${i.alvo ? `<dt>Preço máximo</dt><dd class="num">${reais(i.alvo)}</dd>` : ''}<dt>Etapa</dt><dd>${ETAPAS[etapaDe(i) - 1].nome}</dd>${i.acompanhar === false && !comprado(i) ? '<dt>Preço</dt><dd>Só quando você buscar</dd>' : ''}${i.obs ? `<dt>Detalhes</dt><dd>${esc(i.obs)}</dd>` : ''}</dl>
       ${comprado(i) ? '' : conferirHtml(i)}
       ${historico(i, hist)}
@@ -482,7 +530,7 @@ function telaAjustes() {
   const ed = (l, k) => l.map(x => `<div class="ed ${k === 'tipos' ? 'sem' : ''}" data-id="${esc(x.id)}"><input value="${esc(x.nome)}" aria-label="Nome" maxlength="30">${k === 'comodos' ? `<input value="${x.orcamento || ''}" inputmode="numeric" placeholder="Orçamento" aria-label="Orçamento de ${esc(x.nome)}">` : ''}<button data-a="tirar" aria-label="Tirar ${esc(x.nome)}">${lixo}</button></div>`).join('');
   const seg = (n, t, v) => `<label>${t}<input name="${n}" type="password" autocomplete="off" placeholder="${v ? 'Salva. Digite para trocar' : ''}"></label>`;
   $('#t-ajustes').innerHTML = `
-  <section class="sec"><h2>Atualização semanal</h2><p>${rob?.ultima ? `O robô passou em ${dataBR(rob.ultima.slice(0, 10))} e atualizou ${rob.itens ?? 0} itens.${rob.erro ? ' ' + esc(rob.erro) : ''}` : 'O robô ainda não rodou. Enquanto isso, atualize por aqui.'}</p><div><button data-a="todos">Atualizar todos agora</button></div></section>
+  <section class="sec"><h2>Atualização semanal</h2><p>${rob?.ultima ? `O robô passou em ${dataBR(rob.ultima.slice(0, 10))} e atualizou ${rob.itens ?? 0} itens.${rob.erro ? ' ' + esc(rob.erro) : ''}` : 'O robô ainda não rodou. Enquanto isso, atualize por aqui.'}</p><div><button data-a="todos" ${tarefas.has('todos') ? 'disabled' : ''}>${tarefas.has('todos') ? `Atualizando, ${tarefas.get('todos').feitos} de ${tarefas.get('todos').total}` : 'Atualizar todos agora'}</button></div></section>
   <section class="sec"><h2>IA (Gemini)</h2><p class="nota">Lê as fotos, confere as ofertas e compara cada uma com a foto do item. A chave é grátis e fica só neste aparelho.</p>
     <form id="fIA" class="pilha">${seg('gemini', 'Chave do Gemini', chaveIA())}<label class="linha" style="flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" name="robo" ${c.gemini ? 'checked' : ''}><span>Usar também no robô semanal. Para isso ela fica guardada no seu banco de dados.</span></label><div class="linha"><button class="pri">Salvar e testar</button><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Criar chave grátis</a></div></form></section>
   <section class="sec"><h2>Lojas</h2><p>${P.listaDiretas()} são consultadas direto, sem chave.${window.Android && P.fontesProntas({}, { diretas: diretas() }).length < P.fontesProntas({}, { diretas: true }).length ? ' O robô já consulta todas. Para o botão Buscar preços fazer o mesmo, atualize o app no fim desta tela.' : ''}</p><p class="nota">As outras precisam de chave. Elas ficam no seu banco de dados, que só as contas liberadas leem, para o celular e o robô usarem as mesmas.</p>
@@ -562,11 +610,12 @@ const ACOES = {
   fotoItem: b => folha.foto(!!b.dataset.c),
   entender: b => comEspera(b, 'Entendendo', async () => { const f = $('#fi'), t = f.livre.value.trim(); if (!t) return f.livre.focus(); const r = await IA.entenderPedido(chaveIA(), t, comodos(), tipos()); for (const k of ['nome', 'termo', 'comodo', 'tipo', 'qtd']) if (r[k]) f[k].value = r[k]; if (r.alvo) f.alvo.value = String(r.alvo).replace('.', ','); }),
   apagarItem: async b => { const id = b.dataset.id; if (!await perguntar('Apagar este item?', '<p>O histórico de preços dele também some. Não dá para desfazer.</p>', 'Apagar')) return; fecharFolha(); for (const c of ['itens', 'ofertas', 'historico', 'fotos']) S.apagar(c, id); for (const a of Object.values(S.dados.avisos)) if (a.item === id) S.apagar('avisos', a.id); avisar('Item apagado.'); },
-  foto: b => novaFoto(!!b.dataset.c), lerDeNovo: () => folha.denovo(), analise: b => abrirAnalise(b.dataset.id),
+  foto: b => novaFoto(!!b.dataset.c), lerDeNovo: b => { if (!chaveIA()) { fecharFolha(); ir('ajustes'); return avisar('Cadastre a chave do Gemini para a IA ler a foto.'); } lerFoto(b.dataset.id); }, buscarSug: b => buscarSugestoes(b.dataset.id),
+  verTrabalho: () => { const [id] = [...tarefas.keys()]; if (!id) return; if (S.dados.itens[id]) abrirItem(id); else { fecharFolha(); ir(id === 'todos' ? 'ajustes' : 'fotos'); } }, analise: b => abrirAnalise(b.dataset.id),
   aprovar: b => aprovar(b.dataset.id), descartar: b => S.apagar('sugestoes', b.dataset.id),
   verSug: b => { const s = S.dados.sugestoes[b.dataset.id]; abrirFolha(s.nome, `<p class="nota">São parecidos com o da foto, não necessariamente o mesmo modelo.</p><div>${s.ofertas.map((o, k) => ofertaHtml(o).replace('</span></article>', `<button class="peq" data-a="aprovarCom" data-id="${esc(s.id)}" data-k="${k}">Pôr na lista com esta</button></span></article>`)).join('')}</div>`, { volta: s.analise }); },
   aprovarCom: b => { const s = S.dados.sugestoes[b.dataset.id], a = s.analise; aprovar(s.id, s.ofertas[+b.dataset.k]); abrirAnalise(a); },
-  apagarAnalise: async b => { const id = b.dataset.id; if (!await perguntar('Apagar esta foto?', '<p>Os itens que você ainda não decidiu somem junto. O que já está na lista fica.</p>', 'Apagar')) return; fecharFolha(); sugestoesDe(id).forEach(s => S.apagar('sugestoes', s.id)); S.apagar('fotos', id); S.apagar('analises', id); },
+  apagarAnalise: async b => { const id = b.dataset.id; if (!await perguntar('Apagar esta foto?', '<p>Os itens que você ainda não decidiu somem junto. O que já está na lista fica.</p>', 'Apagar')) return; fecharFolha(); tarefas.get(id)?.ctrl?.abort(); sugestoesDe(id).forEach(s => S.apagar('sugestoes', s.id)); S.apagar('fotos', id); S.apagar('analises', id); },
   mais: b => { const k = b.dataset.k, e = $('#' + k); e.insertAdjacentHTML('beforeend', `<div class="ed ${k === 'edT' ? 'sem' : ''}"><input aria-label="Nome" maxlength="30">${k === 'edC' ? '<input inputmode="numeric" placeholder="Orçamento" aria-label="Orçamento">' : ''}<button data-a="tirar" aria-label="Tirar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`); e.lastChild.querySelector('input').focus(); },
   tirar: b => { const d = b.closest('.ed'), k = d.parentElement.id === 'edC' ? 'comodo' : 'tipo', n = itens().filter(i => i[k] === d.dataset.id).length; if (d.dataset.id && n) return avisar(`Ainda há ${n} ${n === 1 ? 'item' : 'itens'} aqui. Mude ${n === 1 ? 'ele' : 'eles'} de lugar antes.`); d.remove(); },
   salvarGeral, atualizarApp: () => procurarVersao(true), sair: () => S.sair(),

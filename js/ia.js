@@ -35,8 +35,12 @@ export async function perguntar(chave, parts, { foto = false, prazo = 0, sinal }
   const fim = prazo ? Date.now() + prazo : Infinity, tentados = new Set(), erros = [], qual = foto ? 'foto' : 'texto';
   const tentar = async m => {
     const resta = fim - Date.now(); if (!m || tentados.has(m) || resta < 3000) return undefined;
-    tentados.add(m); let resp;
-    try { resp = await pedir(`${API}/${m}:generateContent`, chave, { contents: [{ role: 'user', parts }], generationConfig: { responseMimeType: 'application/json' } }, Math.min(prazo ? prazo / 2 : 90000, resta), sinal); }
+    tentados.add(m); let resp; const manda = pensar => pedir(`${API}/${m}:generateContent`, chave, { contents: [{ role: 'user', parts }], generationConfig: { responseMimeType: 'application/json', ...pensar } }, Math.min(prazo ? prazo / 2 : 90000, fim - Date.now()), sinal);
+    try {
+      // separar itens não pede raciocínio longo: pensar pouco responde mais rápido. Modelo que não aceita a opção recebe o pedido sem ela
+      resp = await manda(foto ? { thinkingConfig: { thinkingLevel: 'low' } } : {});
+      if (foto && resp.status === 400 && /thinking/i.test(resp.j.error?.message || '')) resp = await manda({});
+    }
     catch (e) { if (!prazo || !e.lento) throw e; erros.push({ status: 0, msg: e.message }); return undefined; }
     const { ok, status, j } = resp;
     if (ok) {
