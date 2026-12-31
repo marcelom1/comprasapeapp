@@ -106,7 +106,7 @@ main{padding-bottom:calc(var(--nav) + env(safe-area-inset-bottom) + 28px)}
 .oferta .t{font-size:15px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .oferta .v{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline}
 .oferta .v b{font-size:18px}
-.oferta .linha{grid-column:2}.oferta a.peq,.sug .perigo,.oferta .limpo{padding-inline:4px}
+.oferta .linha,.oferta .comfoto{grid-column:2}.oferta a.peq,.sug .perigo,.oferta .limpo{padding-inline:4px}
 .oferta a.peq{margin-right:10px}
 .oferta.minha{box-shadow:inset 5px 0 0 var(--luz-forte);padding-left:14px}
 .grafico{position:relative}

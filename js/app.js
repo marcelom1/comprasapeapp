@@ -67,8 +67,15 @@ async function procurar(item, fontes) {
   if (chaveIA()) r.ofertas = await P.conferirCom(l => IA.conferirOfertas(chaveIA(), item, l), r.ofertas).catch(() => r.ofertas);
   return r;
 }
+/** Baixa a foto de um anúncio pela parte nativa (app 1.0.5 em diante). */
+const baixar = url => new Promise(ok => { const id = S.novoId(); pedidos.set(id, r => ok(r?.status === 200 ? r.texto : null)); setTimeout(() => window.onHttp(id, 0, ''), 25000); Android.imagem(id, url); });
+/** A foto do item manda: as ofertas com aparência diferente vão para o fim. */
+async function comparar(item, res, antes) {
+  const foto = (item.temFoto && (await S.ler('fotos', item.id))?.img) || item.mini || null;
+  return P.compararCom(item, res, antes, foto, chaveIA() && window.Android?.imagem ? (ft, l) => IA.compararFoto(chaveIA(), item, ft, l, baixar) : null);
+}
 async function atualizarItem(id) {
-  const item = S.dados.itens[id], res = await procurar(item), antes = await S.ler('ofertas', id);
+  const item = S.dados.itens[id], achou = await procurar(item), antes = await S.ler('ofertas', id), res = await comparar(item, achou, antes);
   const g = P.consolidar(item, antes, res, hoje());
   S.salvar('ofertas', id, g.oferta, true);
   if (g.item) S.salvar('itens', id, g.item);
@@ -206,7 +213,8 @@ async function buscarSugestoes(analise) {
       const prontas = P.fontesProntas(chaves(), { diretas: diretas() }), sem = prontas.filter(f => f !== 'google');
       let r = sem.length ? await procurar(s, sem).catch(() => null) : null;
       if ((r?.ofertas.length || 0) < 4 && prontas.includes('google')) { const g = await procurar(s, ['google']).catch(e => { if (!r) throw e; return { ofertas: [] }; }); r = { ofertas: [...(r?.ofertas || []), ...g.ofertas].sort((a, b) => a.preco - b.preco) }; }
-      if (S.dados.sugestoes[s.id]) S.salvar('sugestoes', s.id, { ofertas: (r?.ofertas || []).slice(0, 6), buscado: hoje() });
+      const c = await comparar(s, { ofertas: r?.ofertas || [] }, null);
+      if (S.dados.sugestoes[s.id]) S.salvar('sugestoes', s.id, { ofertas: c.ofertas.slice(0, 6), fotoV: c.fotoV, notas: c.notas, buscado: hoje() });
     } catch (e) { avisar(e.message); return; }
   }
 }
@@ -232,7 +240,7 @@ function aprovar(id, oferta) {
     nome: s.nome, termo: s.termo, obs: s.descricao, comodo: s.comodo, tipo: s.tipo, qtd: s.qtd || 1, prioridade: 2, status: 'falta', alvo: null, mini: s.mini || null,
     daFoto: s.analise, criado: Date.now(), por: S.quem(), ...(m ? { melhor: resumoOferta(m, d), precoEm: d } : {}), ...(oferta ? { escolhida: { ...resumoOferta(oferta, d), id: oferta.id, img: oferta.img || null } } : {}),
   }, true);
-  if (m) { S.salvar('ofertas', n, { lista: s.ofertas.map(o => ({ ...o, em: d })), em: d, erros: {} }, true); S.salvar('historico', n, { pontos: { [d]: { p: m.preco, l: m.loja } } }); }
+  if (m) { S.salvar('ofertas', n, { lista: s.ofertas.map(o => ({ ...o, em: d })), em: d, erros: {}, fotoV: s.fotoV || null, notas: s.notas || {} }, true); S.salvar('historico', n, { pontos: { [d]: { p: m.preco, l: m.loja } } }); }
   S.apagar('sugestoes', id); avisar(`${s.nome} entrou na lista.`);
 }
 const resumoOferta = (o, em) => ({ preco: o.preco, loja: o.loja, link: o.link, titulo: o.titulo, fonte: o.fonte, em });
@@ -249,7 +257,7 @@ function abrirItem(id) {
   let of = null, hist = null, foto = null, todas = false;
   const corpo = () => {
     const i = S.dados.itens[id]; if (!i) return '';
-    const m = i.escolhida || i.melhor, dif = i.anterior && i.melhor ? i.melhor.preco - i.anterior : 0, l = of?.lista || [], img = imgBoa(foto) || imgBoa(i.mini);
+    const m = i.escolhida || i.melhor, dif = i.anterior && i.melhor ? i.melhor.preco - i.anterior : 0, dfs = (of?.lista || []).filter(o => P.diferente(o) && !P.mesma(o, i.escolhida)), l = (of?.lista || []).filter(o => !dfs.includes(o)), img = imgBoa(foto) || imgBoa(i.mini);
     const erros = P.resumirErros(of?.erros);
     return `${img ? `<img class="fotog" ${foto ? '' : 'style="max-height:170px"'} src="${esc(img)}" alt="${esc(i.nome)}">` : ''}
       <div class="melhor num">${comprado(i) ? `<span>Comprado${i.compradoEm ? ' em ' + dataBR(i.compradoEm) : ''}</span>${i.pago != null ? `<strong>${reais(i.pago, i.pago % 1)}</strong>` : ''}`
@@ -258,8 +266,8 @@ function abrirItem(id) {
       <div class="linha">${comprado(i) ? `<button data-a="desfazer" data-id="${esc(id)}">Voltar para a lista</button>` : `<button class="pri" data-a="buscar" data-id="${esc(id)}">Buscar preços</button><button data-a="comprei" data-id="${esc(id)}">Comprei</button>`}<button class="limpo" data-a="editar" data-id="${esc(id)}">Editar</button></div>
       <dl class="dados"><dt>Cômodo</dt><dd>${esc(nomeDe(comodos(), i.comodo))}</dd><dt>Tipo</dt><dd>${esc(nomeDe(tipos(), i.tipo))}</dd>${i.qtd > 1 ? `<dt>Quantidade</dt><dd>${i.qtd}</dd>` : ''}${i.alvo ? `<dt>Preço máximo</dt><dd class="num">${reais(i.alvo)}</dd>` : ''}<dt>Prioridade</dt><dd>${['', 'Preciso logo', 'Normal', 'Pode esperar'][i.prioridade || 2]}</dd>${i.obs ? `<dt>Detalhes</dt><dd>${esc(i.obs)}</dd>` : ''}</dl>
       ${historico(i, hist)}
-      ${l.length || erros.length || !comprado(i) ? `<section><h2>Nas lojas</h2>${comprado(i) ? '' : `<div class="linha" style="margin:6px 0 10px"><button class="peq" data-a="link" data-id="${esc(id)}">Acompanhar pelo link</button></div>`}${erros.length ? `<p class="nota">${esc(erros.join('. '))}.</p>` : ''}${l.length ? '<p class="nota">Frete, cupom e desconto no Pix podem mudar o valor na loja.</p>' : ''}
-        <div>${(todas ? l : l.slice(0, 6)).map(o => ofertaHtml(o, i)).join('')}</div>${l.length > 6 && !todas ? `<button class="limpo" data-a="todas">Ver todas as ${l.length}</button>` : ''}</section>` : ''}
+      ${l.length || dfs.length || erros.length || !comprado(i) ? `<section><h2>Nas lojas</h2>${comprado(i) ? '' : `<div class="linha" style="margin:6px 0 10px"><button class="peq" data-a="link" data-id="${esc(id)}">Acompanhar pelo link</button></div>`}${erros.length ? `<p class="nota">${esc(erros.join('. '))}.</p>` : ''}${l.length || dfs.length ? '<p class="nota">Frete, cupom e desconto no Pix podem mudar o valor na loja.</p>' : ''}${dfs.length && !l.length ? '<p class="nota">Desta vez nenhuma oferta parecida com a foto.</p>' : ''}
+        <div>${(todas ? l : l.slice(0, 6)).map(o => ofertaHtml(o, i)).join('')}</div>${l.length > 6 && !todas ? `<button class="limpo" data-a="todas">Ver todas as ${l.length}</button>` : ''}${dfs.length ? `<details ${l.length ? '' : 'open'}><summary>Diferentes da foto (${dfs.length}), a partir de ${preco(dfs[0].preco)}</summary><div>${dfs.map(o => ofertaHtml(o, i)).join('')}</div></details>` : ''}</section>` : ''}
       ${comprado(i) ? '' : procurarHtml(i)}`;
   };
   const red = () => { if (!S.dados.itens[id]) return fecharFolha(); $('.corpo').innerHTML = corpo(); $('#folha h2').textContent = S.dados.itens[id].nome; };
@@ -278,7 +286,7 @@ function procurarHtml(i) {
 function ofertaHtml(o, i) {
   const minha = P.mesma(o, i?.escolhida), lk = linkBom(o.link), im = linkBom(o.img);
   return `<article class="oferta ${minha ? 'minha' : ''}">${im ? `<img src="${esc(im)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="mini"></span>'}<span class="t">${esc(o.titulo)}</span>
-    <span class="v num"><b>${preco(o.preco)}</b><span class="nota">${esc(o.loja)}${o.pix ? `, ${preco(o.pix)} no Pix` : ''}${o.frete === 'gratis' ? ', frete grátis' : ''}${o.em && o.em !== hoje() ? `, visto em ${dataBR(o.em)}` : ''}</span></span>
+    <span class="v num"><b>${preco(o.preco)}</b><span class="nota">${esc(o.loja)}${o.pix ? `, ${preco(o.pix)} no Pix` : ''}${o.frete === 'gratis' ? ', frete grátis' : ''}${o.em && o.em !== hoje() ? `, visto em ${dataBR(o.em)}` : ''}</span></span>${o.foto ? `<span class="nota comfoto">${o.foto === 2 ? 'Muito parecido' : 'Parecido'} com a foto</span>` : ''}
     <span class="linha">${lk ? `<a class="peq" href="${esc(lk)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center">Abrir na loja</a>` : ''}${i && !comprado(i) ? `<button class="limpo peq" data-a="escolher" data-id="${esc(i.id)}" data-f="${esc(o.fonte)}" data-o="${esc(o.id)}">${minha ? 'Deixar de acompanhar' : 'Acompanhar esta'}</button>` : ''}</span></article>`;
 }
 
@@ -370,9 +378,9 @@ async function abrirLink(texto, id) {
 /** Põe a oferta do link entre as do item e passa a acompanhar. */
 async function guardarLink(id, o, novo) {
   const antes = novo ? null : await S.ler('ofertas', id), i = S.dados.itens[id], d = hoje(), com = { ...o, em: d };
-  const lista = [com, ...(antes?.lista || []).filter(x => !P.mesma(x, o))].sort((a, b) => a.preco - b.preco), m = lista[0];
+  const lista = P.ordenar([com, ...(antes?.lista || []).filter(x => !P.mesma(x, o))]), m = lista[0];
   const links = o.fonte === 'link' ? [o.id, ...(i.links || []).filter(x => x !== o.id)].slice(0, 5) : i.links || [];
-  S.salvar('ofertas', id, { lista: lista.slice(0, 24), em: antes?.em || d, erros: antes?.erros || {} }, true);
+  S.salvar('ofertas', id, { lista: lista.slice(0, 24), em: antes?.em || d, erros: antes?.erros || {}, fotoV: antes?.fotoV || null, notas: antes?.notas || {} }, true);
   S.salvar('itens', id, { links, escolhida: { ...resumoOferta(o, d), id: o.id, img: o.img || null }, melhor: resumoOferta(m, m.em || d), precoEm: i.precoEm || d });
   S.salvar('historico', id, { pontos: { [d]: { p: m.preco, l: m.loja, e: o.preco } } });
 }
@@ -400,7 +408,7 @@ function telaAjustes() {
   const seg = (n, t, v) => `<label>${t}<input name="${n}" type="password" autocomplete="off" placeholder="${v ? 'Salva. Digite para trocar' : ''}"></label>`;
   $('#t-ajustes').innerHTML = `
   <section class="sec"><h2>Atualização semanal</h2><p>${rob?.ultima ? `O robô passou em ${dataBR(rob.ultima.slice(0, 10))} e atualizou ${rob.itens ?? 0} itens.${rob.erro ? ' ' + esc(rob.erro) : ''}` : 'O robô ainda não rodou. Enquanto isso, atualize por aqui.'}</p><div><button data-a="todos">Atualizar todos agora</button></div></section>
-  <section class="sec"><h2>IA (Gemini)</h2><p class="nota">Lê as fotos e confere as ofertas. A chave é grátis e fica só neste aparelho.</p>
+  <section class="sec"><h2>IA (Gemini)</h2><p class="nota">Lê as fotos, confere as ofertas e compara cada uma com a foto do item. A chave é grátis e fica só neste aparelho.</p>
     <form id="fIA" class="pilha">${seg('gemini', 'Chave do Gemini', chaveIA())}<label class="linha" style="flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" name="robo" ${c.gemini ? 'checked' : ''}><span>Usar também no robô semanal. Para isso ela fica guardada no seu banco de dados.</span></label><div class="linha"><button class="pri">Salvar e testar</button><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Criar chave grátis</a></div></form></section>
   <section class="sec"><h2>Lojas</h2><p>${P.listaDiretas()} são consultadas direto, sem chave.${window.Android && P.fontesProntas({}, { diretas: diretas() }).length < P.fontesProntas({}, { diretas: true }).length ? ' O robô já consulta todas. Para o botão Buscar preços fazer o mesmo, atualize o app no fim desta tela.' : ''}</p><p class="nota">As outras precisam de chave. Elas ficam no seu banco de dados, que só as contas liberadas leem, para o celular e o robô usarem as mesmas.</p>
     <form id="fLojas" class="pilha"><h3>Mercado Livre</h3><div class="dois"><label>ID do aplicativo<input name="mlId" autocomplete="off" value="${esc(c.mlId)}"></label>${seg('mlSegredo', 'Chave secreta', c.mlSegredo)}</div><a href="https://developers.mercadolivre.com.br/devcenter" target="_blank" rel="noopener">Criar aplicativo no Mercado Livre</a>

@@ -366,6 +366,27 @@ public class MainActivity extends Activity {
         js("window.onHttp && onHttp(" + JSONObject.quote(id) + ", " + status + ", " + JSONObject.quote(texto) + ")");
     }
 
+    /** Foto de um anúncio, em data URL, para a IA comparar com a do item. Só imagem pequena de site público. */
+    private void imagem(String id, String url) {
+        int status = 0; String texto = ""; HttpURLConnection c = null;
+        try {
+            URL u = new URL(url);
+            if (!"https".equals(u.getProtocol()) || u.getPort() != -1 || !publico(u.getHost())) throw new Exception("endereço não permitido");
+            c = (HttpURLConnection) u.openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(10_000); c.setReadTimeout(15_000);
+            c.setRequestProperty("Accept", "image/webp,image/jpeg,image/png");
+            String tipo = String.valueOf(c.getContentType()).toLowerCase(java.util.Locale.ROOT).split(";")[0].trim();
+            if (c.getResponseCode() == 200 && (tipo.equals("image/jpeg") || tipo.equals("image/png") || tipo.equals("image/webp"))) {
+                java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream(); byte[] buf = new byte[16384]; int n;
+                try (InputStream in = c.getInputStream()) { while ((n = in.read(buf)) > 0 && b.size() < 1_500_000) b.write(buf, 0, n); }
+                if (b.size() > 0 && b.size() < 1_500_000) { status = 200; texto = "data:" + tipo + ";base64," + android.util.Base64.encodeToString(b.toByteArray(), android.util.Base64.NO_WRAP); }
+            }
+        } catch (Exception e) { status = 0; texto = ""; }
+        finally { if (c != null) c.disconnect(); }
+        js("window.onHttp && onHttp(" + JSONObject.quote(id) + ", " + status + ", " + JSONObject.quote(texto) + ")");
+    }
+
     /** Funções que a página chama via window.Android */
     class Bridge {
         @JavascriptInterface public void ready() {
@@ -376,6 +397,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void http(String id, String json) { pool.execute(() -> pedir(id, json, false)); }
         /** Lê a página de um link que a pessoa mandou acompanhar. Em 3xx, o texto é o novo endereço. */
         @JavascriptInterface public void pagina(String id, String json) { pool.execute(() -> pedir(id, json, true)); }
+        /** Baixa a foto de um anúncio. A resposta volta em onHttp(id, 200, data URL); status 0 = não deu. */
+        @JavascriptInterface public void imagem(String id, String url) { pool.execute(() -> MainActivity.this.imagem(id, url)); }
         /** Endereços que esta versão aceita em http(), para as telas não pedirem loja que ela ainda não conhece. */
         @JavascriptInterface public String lojas() { return android.text.TextUtils.join(",", LOJAS); }
         @JavascriptInterface public String compartilhado() { String t = recebido; recebido = null; return t == null ? "" : t; }

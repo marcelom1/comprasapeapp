@@ -2,9 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, fontesProntas, resumirErros } from '../js/precos.js';
+import { numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, compararCom, fontesProntas, resumirErros } from '../js/precos.js';
 import { DIRETAS, acharLink, lerLink, lerPagina, ofertaVtex, ondeProcurar, robotsPermite } from '../js/lojas.js';
-import { extrairJson } from '../js/ia.js';
+import { extrairJson, compararFoto } from '../js/ia.js';
 import { passar, abrirBanco, paraFs, deFs, semanaPar } from '../robo/robo.mjs';
 
 const of = (titulo, preco, x = {}) => ({ fonte: 'google', id: titulo, titulo, preco, loja: 'Magalu', link: 'https://www.magazineluiza.com.br/x', ...x });
@@ -184,4 +184,34 @@ test('link: segue atalho, respeita robots e bloqueio, e a oferta fica se um dia 
   modo = 403; const r2 = await buscarOfertas(item, {}, so); assert.match(r2.erros.link, /lojay\.com\.br bloqueia/); const g2 = consolidar(item, g1.oferta, { ...r2, ok: ['ml'] }, '2027-01-11'); assert.equal(g2.oferta.lista.length, 1);
   assert.equal(consolidar({ ...item, links: [] }, g1.oferta, { ofertas: [], ok: ['ml'], erros: {} }, '2027-01-11').oferta.lista.length, 0, 'link que a pessoa tirou some');
   assert.equal((await conferirCom(async () => [], r1.ofertas)).length, 1, 'a IA não descarta o link escolhido');
+});
+
+// ---------------- comparação com a foto ----------------
+test('foto: as diferentes vão para o fim, não viram melhor preço e a nota fica guardada', async () => {
+  const item = { id: 'i', nome: 'Luminária', melhor: { preco: 50 }, precoEm: '2027-01-01' }, o = (id, preco) => of(id, preco, { fonte: 'telhanorte', id, img: 'https://i.com.br/' + id }), foto = 'data:image/webp;base64,AA';
+  const res = { ok: ['telhanorte'], erros: {}, ofertas: [o('a', 40), o('b', 90), o('c', 120), of('l', 200, { fonte: 'link', id: 'l' })] }; let vistas = [];
+  const f = async (ft, l) => { vistas = l.map(x => x.id); return l.map(x => ({ a: 0, b: 2, c: 7 })[x.id]); };
+  const r1 = await compararCom(item, res, null, foto, f), g1 = consolidar(item, null, r1, '2027-01-04');
+  assert.deepEqual(vistas, ['a', 'b', 'c'], 'o link escolhido não passa pela IA'); assert.deepEqual(g1.oferta.lista.map(x => [x.id, x.foto]), [['b', 2], ['c', undefined], ['l', undefined], ['a', 0]]);
+  assert.equal(g1.item.melhor.preco, 90); assert.equal(g1.ponto.p, 90); assert.equal(g1.aviso, null, 'a mais barata é diferente: não avisa queda');
+  const r2 = await compararCom(item, res, g1.oferta, foto, f); assert.deepEqual(vistas, ['c'], 'só compara o que falta'); assert.equal(r2.ofertas[0].id, 'b');
+  assert.equal((await compararCom(item, res, g1.oferta, foto, null)).ofertas.at(-1).id, 'a', 'sem IA aproveita a nota guardada');
+  await compararCom(item, res, g1.oferta, foto + 'BB', f); assert.equal(vistas.length, 3, 'foto nova: compara tudo de novo');
+  const g3 = consolidar(item, g1.oferta, { ok: ['americanas'], erros: {}, ofertas: [], fotoV: r1.fotoV, notas: {} }, '2027-01-11'); assert.equal(g3.oferta.lista.at(-1).foto, 0); assert.deepEqual(g3.oferta.notas, g1.oferta.notas);
+  assert.ok(!('foto' in consolidar(item, g1.oferta, { ok: ['americanas'], erros: {}, ofertas: [] }, '2027-01-11').oferta.lista.at(-1)), 'sem foto, as notas somem');
+  assert.equal((await compararCom(item, res, null, foto, async () => { throw new Error('limite'); })).ofertas.length, 4, 'IA fora do ar não atrapalha');
+  assert.deepEqual((await compararCom(item, res, null, null, f)).ofertas, res.ofertas, 'item sem foto fica como antes');
+});
+test('foto: a que a pessoa acompanha não sai da lista', () => {
+  const lista = Array.from({ length: 30 }, (_, i) => of('x' + i, 100 + i, { id: 'x' + i })), alvo = of('z', 10, { id: 'z', foto: 0 });
+  const g = consolidar({ id: 'i', escolhida: { fonte: 'google', id: 'z', preco: 11 } }, null, { ok: ['google'], erros: {}, ofertas: [...lista, { ...alvo, fonte: 'google' }].map(o => ({ ...o, fonte: 'google' })) }, '2027-01-04');
+  assert.equal(g.oferta.lista.length, 24); assert.equal(g.item.escolhida.preco, 10);
+});
+test('foto: monta o pedido com as imagens e entende as notas', async () => {
+  const antes = globalThis.fetch, pedidos = []; globalThis.fetch = async (u, op) => { pedidos.push(JSON.parse(op.body)); return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: '{"notas":{"0":2,"1":"0","2":9}}' }] } }] }) }; };
+  try {
+    const n = await compararFoto('k', { nome: 'Vaso' }, 'https://i.com.br/ref', ['a', 'ruim', 'b', 'c'].map(x => ({ img: 'https://i.com.br/' + x })), async u => u.endsWith('ruim') ? null : 'data:image/jpeg;base64,QUE=');
+    assert.deepEqual(n, [2, null, 0, null]); assert.equal(pedidos.length, 1); assert.equal(pedidos[0].contents[0].parts.filter(p => p.inline_data).length, 4);
+    assert.ok(!/R\$/.test(JSON.stringify(pedidos)), 'a IA não vê preço'); assert.deepEqual(await compararFoto('k', {}, null, [{ img: 'https://x.com.br' }], async () => null), [null]);
+  } finally { globalThis.fetch = antes; }
 });

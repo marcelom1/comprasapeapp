@@ -13,7 +13,7 @@ pg.on('pageerror', e => erros.push(e.message)); pg.on('console', m => m.type() =
 await pg.addInitScript(() => {
   const resp = p => { const u = new URL(p.url), j = o => JSON.stringify(o), q = u.searchParams.get('q');
     if (u.pathname === '/oauth/token') return [200, j({ access_token: 't', expires_in: 999 })];
-    if (u.pathname === '/products/search') return [200, j({ results: [{ id: 'MLB1', name: q + ' modelo A' }, { id: 'MLB2', name: q + ' modelo B' }] })];
+    if (u.pathname === '/products/search') return [200, j({ results: [{ id: 'MLB1', name: q + ' modelo A', pictures: [{ url: 'https://img.lojaboa.com.br/a1.jpg' }] }, { id: 'MLB2', name: q + ' modelo B', pictures: [{ url: 'https://img.lojaboa.com.br/b1.jpg' }] }] })];
     if (/items$/.test(u.pathname)) return [200, j({ results: [{ price: u.pathname.includes('MLB1') ? window.__preco || 500 : 650.5, condition: 'new', currency_id: 'BRL' }] })];
     return [404, '{}']; };
   window.Android = { version: () => '1.0.1', ready() {}, googleSignIn() { setTimeout(() => onGoogleToken('tok'), 5); }, http(id, s) { const p = JSON.parse(s); (window.__http ||= []).push(p.url); setTimeout(() => onHttp(id, ...resp(p)), 5); },
@@ -22,11 +22,13 @@ await pg.addInitScript(() => {
 });
 await pg.route('https://generativelanguage.googleapis.com/**', async r => {
   const t = r.request().postData() || '', foto = t.includes('inline_data');
+  if (t.includes('Anúncio 0:')) { globalThis.comparou = (globalThis.comparou || 0) + 1; return r.fulfill({ json: { candidates: [{ content: { parts: [{ text: '{"notas":{"0":0,"1":2}}' }] } }] } }); }
   if (foto) (globalThis.fotos ||= []).push(JSON.parse(t));
   const v = foto ? [{ nome: 'Espelho <b>redondo</b>', termo: 'espelho redondo preto', descricao: 'Moldura preta', quantidade: 1, comodo: 'inexistente', tipo: 'decoracao', caixa: [100, 100, 500, 500] }, { nome: 'Gabinete', termo: 'gabinete banheiro madeira', descricao: 'Duas gavetas', quantidade: 2, comodo: 'banheiro', tipo: 'xx', caixa: 'ruim' }]
     : t.includes('escreveu o que quer comprar') ? { nome: 'Geladeira inox', termo: 'geladeira inox', comodo: 'cozinha', tipo: 'eletro', alvo: 4000, quantidade: 1 } : t.includes('servem') ? { servem: [0, 1] } : { ok: true };
   await r.fulfill({ json: { candidates: [{ content: { parts: [{ text: '```json\n' + JSON.stringify(v) + '\n```' }] } }] } });
 });
+await pg.route('https://img.lojaboa.com.br/**', r => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path fill="#b98" d="M1 1h7v7H1z"/></svg>' }));
 await pg.route('https://api.github.com/**', r => r.fulfill({ status: 404, json: {} }));
 const doc = (c, id) => pg.evaluate(([c, id]) => id ? globalThis.__docs[c]?.[id] : globalThis.__docs[c] || {}, [c, id]), ate = (f, m) => pg.waitForFunction(f, null, { timeout: 8000 }).catch(() => { throw new Error('não aconteceu: ' + m); });
 
@@ -75,6 +77,14 @@ await pg.click('[data-a=verSug]'); await pg.locator('[data-a=aprovarCom]').first
   const pediu = async () => { await pg.evaluate(() => { window.__http = []; }); await pg.click('[data-a=buscar]'); await pg.waitForFunction(() => window.__http.length && !document.querySelector('[data-a=buscar]').disabled); return pg.evaluate(() => window.__http.join(' ')); };
   assert.doesNotMatch(await pediu(), /obramax/); await pg.evaluate(() => { Android.lojas = () => 'www.americanas.com.br,www.obramax.com.br'; }); const v = await pediu(); assert.match(v, /obramax/); assert.doesNotMatch(v, /telhanorte/); await pg.evaluate(() => { delete Android.lojas; });
   if (process.env.FOTO) { await pg.locator('.procurar').scrollIntoViewIfNeeded(); await pg.screenshot({ path: process.env.FOTO + '1.png' }); }
+  // app 1.0.5: a IA compara a foto do item com a de cada oferta
+  const comp = async () => { await pg.click('[data-a=buscar]'); await pg.waitForFunction(() => !document.querySelector('[data-a=buscar]').disabled); return doc('ofertas', idN); };
+  assert.equal((await comp()).lista.some(o => 'foto' in o), false, 'app antigo não compara');
+  await pg.evaluate(() => { Android.imagem = (id, u) => { (window.__img ||= []).push(u); setTimeout(() => onHttp(id, 200, 'data:image/jpeg;base64,QUE='), 5); }; });
+  const c1 = await comp(); assert.equal(globalThis.comparou, 1); assert.deepEqual(c1.lista.map(o => o.foto ?? null), [null, 2, 0]); assert.match(await pg.textContent('#folha summary'), /Diferentes da foto \(1\), a partir de R\$/);
+  assert.match(await pg.textContent('.comfoto'), /Muito parecido com a foto/); await comp(); assert.equal(globalThis.comparou, 1, 'não compara de novo o que já tem nota');
+  if (process.env.FOTO) { await pg.locator('#folha summary').last().click(); await pg.locator('#folha details').last().scrollIntoViewIfNeeded(); await pg.screenshot({ path: process.env.FOTO + '3.png' }); }
+  await pg.evaluate(() => { delete Android.imagem; });
   await pg.locator('.oferta.minha [data-a=escolher]').click(); await ate(() => { const i = Object.values(globalThis.__docs.itens).find(i => i.nome === 'Pendente'); return !i.links.length && !i.escolhida; }, 'deixar de acompanhar');
   await pg.click('#folha [data-a=link]'); await pg.fill('#perg [name=u]', 'https://www.fechada.com.br/x'); await pg.click('#pOk'); await ate(() => /fechada\.com\.br bloqueia a leitura/.test(document.querySelector('#folha')?.textContent), 'explicar a loja fechada'); await pg.click('#folha .linha [data-a=fechar]');
   await pg.evaluate(() => { window.__link = 'https://www.lojaboa.com.br/pendente'; onCompartilhado(); }); await pg.waitForSelector('#fLink'); if (process.env.FOTO) await pg.screenshot({ path: process.env.FOTO + '2.png' }); await pg.selectOption('#fLink [name=item]', idN); await pg.click('#fLink .pri'); await ate(() => Object.values(globalThis.__docs.itens).find(i => i.nome === 'Pendente').links.length === 1, 'link em item que já existe');

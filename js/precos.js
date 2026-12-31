@@ -217,6 +217,28 @@ export async function conferirCom(f, ofertas) {
   const links = ofertas.filter(o => o.fonte === 'link'), resto = ofertas.filter(o => o.fonte !== 'link');
   return [...links, ...await f(resto)].sort((a, b) => a.preco - b.preco);
 }
+
+// ---------------- comparação com a foto do item ----------------
+// o.foto: 2 = muito parecido, 1 = parecido ou na dúvida, 0 = diferente; sem nota = ainda não comparada (vale como as outras)
+export const diferente = o => o?.foto === 0;
+/** Primeiro as que combinam com a foto, da mais barata para a mais cara; as diferentes ficam no fim. */
+export const ordenar = l => [...l].sort((a, b) => diferente(a) - diferente(b) || a.preco - b.preco);
+const resumo = s => { let a = 5381, b = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = (a * 33 ^ c) >>> 0; b = (b * 31 + c) >>> 0; } return 'f' + a.toString(36) + b.toString(36); };
+/** Muda quando a foto ou a descrição do item muda: aí as notas antigas não valem mais. */
+export const marcaFoto = (item, foto) => foto ? resumo([foto, item.nome, item.termo, item.obs].map(x => x || '').join('|')) : null;
+/**
+ * Dá nota às ofertas pela foto do item. Oferta já comparada mantém a nota, para o melhor preço não oscilar à toa e poupar a IA.
+ * f(foto, ofertas) devolve uma nota por oferta, ou null. Sem f, só aproveita as notas guardadas.
+ */
+export async function compararCom(item, res, antes, foto, f) {
+  const fotoV = marcaFoto(item, foto); if (!fotoV) return { ...res, fotoV: null, notas: {} };
+  const velhas = antes?.fotoV === fotoV ? antes.notas || {} : {}, chave = o => resumo(o.fonte + '|' + o.id), daLoja = res.ofertas.filter(o => o.fonte !== 'link'), notas = {};
+  for (const o of daLoja) if (velhas[chave(o)] != null) notas[chave(o)] = velhas[chave(o)];
+  const novas = daLoja.filter(o => notas[chave(o)] == null && /^https:\/\//.test(o.img || '')).slice(0, 48);
+  if (f && novas.length) (await f(foto, novas).catch(() => [])).forEach((n, i) => { if (novas[i] && [0, 1, 2].includes(n)) notas[chave(novas[i])] = n; });
+  return { ...res, fotoV, notas, ofertas: ordenar(res.ofertas.map(o => o.fonte !== 'link' && notas[chave(o)] != null ? { ...o, foto: notas[chave(o)] } : o)) };
+}
+
 /** Junta as lojas que falharam pelo mesmo motivo: "Brastemp e Consul: não respondeu". */
 export function resumirErros(erros) {
   const g = new Map(); for (const [f, m] of Object.entries(erros || {})) if (m) g.set(m, [...(g.get(m) || []), f]);
@@ -234,9 +256,11 @@ export function consolidar(item, antes, res, hoje) {
   const respondeu = new Set(res.ok);
   const novas = res.ofertas.map(o => ({ ...o, em: hoje }));
   // fonte que não respondeu desta vez: mantém o que ela tinha, enquanto não ficar velho
-  const mantidas = (antes?.lista || []).filter(o => (!respondeu.has(o.fonte) || res.faltou?.includes(o.id)) && (o.fonte !== 'link' || item.links?.includes(o.id)) && o.em && dias(o.em, hoje) <= DIAS_VALIDADE);
-  const lista = [...novas, ...mantidas].sort((a, b) => a.preco - b.preco).slice(0, 24);
-  const oferta = { lista, em: respondeu.size ? hoje : (antes?.em || null), erros: res.erros || {} };
+  const mantidas = (antes?.lista || []).filter(o => (!respondeu.has(o.fonte) || res.faltou?.includes(o.id)) && (o.fonte !== 'link' || item.links?.includes(o.id)) && o.em && dias(o.em, hoje) <= DIAS_VALIDADE)
+    .map(({ foto, ...o }) => foto != null && res.fotoV && antes.fotoV === res.fotoV ? { ...o, foto } : o);
+  const todas = ordenar([...novas, ...mantidas]), lista = todas.slice(0, 24), acomp = item.escolhida && todas.find(o => mesma(o, item.escolhida));
+  if (acomp && !lista.includes(acomp)) lista[23] = acomp;                 // a que a pessoa acompanha nunca sai da lista
+  const oferta = { lista, em: respondeu.size ? hoje : (antes?.em || null), erros: res.erros || {}, fotoV: res.fotoV || null, notas: { ...(res.fotoV && antes?.fotoV === res.fotoV ? Object.fromEntries(Object.entries(antes.notas || {}).slice(0, 200)) : {}), ...res.notas } };
   if (!respondeu.size) return { oferta, item: null, ponto: null, aviso: null };
 
   const m = lista[0] || null, esc = item.escolhida ? lista.find(o => mesma(o, item.escolhida)) : null;
@@ -247,7 +271,7 @@ export function consolidar(item, antes, res, hoje) {
   const velho = item.melhor?.preco;
   if (velho && item.precoEm !== hoje) patch.anterior = velho;
   let aviso = null;
-  if (m && velho && m.preco < velho) {
+  if (m && !diferente(m) && velho && m.preco < velho) {
     const chegou = item.alvo && m.preco <= item.alvo && velho > item.alvo;
     if (chegou || m.preco <= velho * 0.95) aviso = { item: item.id, nome: item.nome, de: velho, para: m.preco, loja: m.loja, link: m.link, em: hoje, alvo: !!chegou };
   }

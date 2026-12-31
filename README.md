@@ -25,7 +25,7 @@ e um **app Android** que se atualiza sozinho.
 | Qualquer loja, pelo link | lê o preço que a página publica (JSON-LD), só do produto que você escolheu | lojas que bloqueiam ou pedem para robôs não lerem ficam de fora |
 | Outras lojas | Google Shopping do Brasil, pela SerpApi | plano grátis de 250 buscas por mês; o robô usa toda semana com até 25 itens; acima disso, a cada 15 dias |
 
-A IA (Gemini) nunca informa preço: só lê fotos, entende pedidos e confere títulos. Frete, cupom e Pix podem mudar o valor na loja.
+A IA (Gemini) nunca informa preço: só lê fotos, entende pedidos, confere títulos e compara a foto do item com a de cada oferta (as de aparência diferente vão para o fim e não contam como melhor preço). Frete, cupom e Pix podem mudar o valor na loja.
 
 ## Dados e chaves
 
