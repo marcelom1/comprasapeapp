@@ -5,6 +5,9 @@
 // Só entram em DIRETAS lojas que respondem nesta busca pública (plataforma VTEX) e cujo robots.txt não proíbe /api.
 // Conferido em 30/12/2026. Fora por pedirem que robôs não usem esta busca: Philco, Britânia, Casa & Vídeo, Polishop, Mobly, Arno.
 // Fora por bloquearem: Carrefour, Midea. Nessas, quem procura é a pessoa, pelos botões de PROCURAR.
+// Conferido em 31/12/2026. O robots.txt também não deixa: Tramontina, Mondial, Brinox, Oxford, Coza, Spicy, Riachuelo, LG, Mueller,
+//   Novo Mundo, Eletrosom, Balaroti, Poloar, Centralar, Abra Casa, Trousseau.
+// Permitem, mas ficaram fora: Guaibim, Tumelero, Nichele, Todimo, Joli e Copafer (parecem regionais: conferir se entregam) e Sam's Club (só para sócios).
 export class ErroFonte extends Error {}
 export const seguro = u => /^https?:\/\//.test(u || '') ? u.replace(/^http:/, 'https:') : null;
 export const semAcento = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -13,6 +16,10 @@ const AGENTE = { 'User-Agent': 'Mozilla/5.0 (compatible; ComprasDoApe/1.1; +http
 
 const ELETRO = /\b(geladeiras?|refrigerador(?:es)?|freezer|frigobar|adega|fog(?:ao|oes)|cooktop|fornos?|micro-?\s?ondas|lava-?\s?(?:e seca|roupas?|loucas?)|lavadoras?|secadoras?|tanquinho|coifa|depurador|exaustor|purificador|bebedouro|ar[- ]condicionado|climatizador|ventilador|aquecedor|aspirador|air ?fryer|fritadeira|batedeira|liquidificador|processador|mixer|cafeteira|chaleira eletrica|torradeira|sanduicheira|grill|ferro de passar|panela eletrica|passadeira)\b/;
 const TEXTIL = /\b(lenc(?:ol|ois)|toalhas?|edredo(?:m|ns)|colchas?|cobre-?\s?leito|cobertor(?:es)?|mantas?|fronhas?|travesseiros?|jogo de (?:cama|banho|mesa)|cortinas?|almofadas?|roup(?:ao|oes)|tapetes?|jogo americano|guardanapos?|panos? de prato|saia para cama|protetor de colchao)\b/;
+// "luminária de mesa" e "jogo de cama" não são móveis
+const MOVEL = /\b(sofas?|poltronas?|cadeiras?|(?<!\bde )(?:mesas?|camas?)|banquetas?|guarda-?\s?roupas?|roupeiros?|armarios?|comodas?|criado-?\s?mudo|racks?|pain(?:el|eis)|estantes?|escrivaninhas?|aparador(?:es)?|buffets?|cristaleiras?|sapateiras?|cabeceiras?|puffs?|penteadeiras?)\b/;
+const BANHO = /\b(torneiras?|chuveiros?|duchas?|misturador(?:es)?|monocomandos?|registros?|cubas?|sif(?:ao|oes)|(?:vaso|assento) sanitario|toalheiros?|papeleiras?|saboneteiras?)\b/;
+const DECOR = /\b(luminarias?|abajur(?:es)?|almofadas?|quadros?|porta-?\s?retratos?|relogios?|canecas?|capachos?|enfeites?|vasos?(?! sanitario))\b/;
 export const DIRETAS = [
   { id: 'americanas', nome: 'Americanas', host: 'www.americanas.com.br', qtd: 20 },
   { id: 'telhanorte', nome: 'Telhanorte', host: 'www.telhanorte.com.br', qtd: 20 },
@@ -27,6 +34,22 @@ export const DIRETAS = [
   { id: 'oster', nome: 'Oster', host: 'www.oster.com.br', qtd: 8, so: ELETRO },
   { id: 'cadence', nome: 'Cadence', host: 'www.cadence.com.br', qtd: 8, so: ELETRO },
   { id: 'karsten', nome: 'Karsten', host: 'www.karsten.com.br', qtd: 12, so: TEXTIL },
+  // a partir do app 1.0.6
+  { id: 'precolandia', nome: 'Preçolândia', host: 'www.precolandia.com.br', qtd: 12 },
+  { id: 'casatema', nome: 'Casa Tema', host: 'www.casatema.com.br', qtd: 12, so: MOVEL },
+  { id: 'zonacriativa', nome: 'Zona Criativa', host: 'www.zonacriativa.com.br', qtd: 10, so: DECOR },
+  { id: 'docol', nome: 'Docol', host: 'www.docol.com.br', qtd: 10, so: BANHO },
+  { id: 'altenburg', nome: 'Altenburg', host: 'www.altenburg.com.br', qtd: 10, so: TEXTIL },
+  { id: 'dohler', nome: 'Döhler', host: 'www.dohler.com.br', qtd: 10, so: TEXTIL },
+  { id: 'teka', nome: 'Teka', host: 'www.teka.com.br', qtd: 10, so: TEXTIL },
+  { id: 'trussardi', nome: 'Trussardi', host: 'www.trussardi.com.br', qtd: 10, so: TEXTIL },
+  { id: 'panasonic', nome: 'Panasonic', host: 'loja.panasonic.com.br', qtd: 8, so: ELETRO },
+  { id: 'elgin', nome: 'Elgin', host: 'www.elgin.com.br', qtd: 8, so: ELETRO },
+  { id: 'esmaltec', nome: 'Esmaltec', host: 'loja.esmaltec.com.br', qtd: 8, so: ELETRO },
+  { id: 'kitchenaid', nome: 'KitchenAid', host: 'www.kitchenaid.com.br', qtd: 8, so: ELETRO },
+  { id: 'walita', nome: 'Walita', host: 'www.walita.com.br', qtd: 8, so: ELETRO },
+  { id: 'multilaser', nome: 'Multilaser', host: 'www.multilaser.com.br', qtd: 8, so: ELETRO },
+  { id: 'wap', nome: 'WAP', host: 'loja.wap.ind.br', qtd: 8, so: ELETRO },
 ];
 
 // Lojas para a pessoa abrir no navegador, com a busca já feita. O app e o robô não leem nada nelas.

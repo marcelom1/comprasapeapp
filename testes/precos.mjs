@@ -138,7 +138,10 @@ test('lojas diretas: só pergunta a loja de eletro sobre eletro, aceita 206 e en
   const vistos = [], http = async ({ url }) => { const u = new URL(url); vistos.push(u); return { status: 206, texto: JSON.stringify(u.hostname.includes('americanas') && u.searchParams.get('ft').split(' ').length <= 3 ? [vtex()] : []) }; };
   const r = await buscarOfertas({ nome: 'Lixeira', termo: 'lixeira inox tramontina com pedal dourada' }, {}, { http, diretas: true });
   assert.deepEqual([...new Set(vistos.map(u => u.hostname))].sort(), DIRETAS.filter(d => !d.so).map(d => d.host).sort()); assert.equal(r.ofertas[0].preco, 79, 'achou com o pedido encurtado');
-  vistos.length = 0; await buscarOfertas({ nome: 'Geladeira inox' }, {}, { http, diretas: true }); assert.equal(new Set(vistos.map(u => u.hostname)).size, 11, 'todas menos a de cama e banho');
+  vistos.length = 0; await buscarOfertas({ nome: 'Geladeira inox' }, {}, { http, diretas: true }); assert.equal(new Set(vistos.map(u => u.hostname)).size, 19, 'as gerais e as de eletro');
+  const so = async nome => { vistos.length = 0; await buscarOfertas({ nome }, {}, { http, diretas: true }); return new Set(vistos.map(u => u.hostname)); }, tem = async (nome, loja) => (await so(nome)).has(`www.${loja}.com.br`);
+  assert.ok(await tem('Mesa de jantar 6 lugares', 'casatema')); assert.ok(await tem('Cama box casal', 'casatema')); assert.ok(!await tem('Jogo de cama queen', 'casatema')); assert.ok(!await tem('Luminária de mesa', 'casatema'));
+  assert.ok(await tem('Luminária de mesa', 'zonacriativa')); assert.ok(await tem('Chuveiro elétrico', 'docol')); assert.ok(await tem('Vaso sanitário', 'docol')); assert.ok(!await tem('Vaso sanitário', 'zonacriativa')); assert.ok(await tem('Edredom', 'teka'));
   vistos.length = 0; await buscarOfertas({ nome: 'Jogo de lençol queen' }, {}, { http, diretas: ['www.karsten.com.br', 'www.oster.com.br', 'www.outra.com.br'] }); assert.deepEqual([...new Set(vistos.map(u => u.hostname))], ['www.karsten.com.br'], 'só as que o app instalado aceita');
   const semDireta = await buscarOfertas({ nome: 'Geladeira' }, {}, { http }); assert.deepEqual(semDireta.ok, [], 'app antigo não tenta');
   assert.deepEqual(resumirErros({ brastemp: 'não respondeu', consul: 'não respondeu', ml: 'x' }), ['Brastemp e Consul: não respondeu', 'Mercado Livre: x']);
