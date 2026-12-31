@@ -147,7 +147,7 @@ async function correrFila() {
         else if (x.ia && e.limite) { fila.unshift(x); pausa = 45000; }      // costuma ser o limite por minuto: espera e tenta de novo
         else if (saiu >= comecou && !segue() || parado()) fila.push(x);       // a culpa não foi da loja: não conta como tentativa
         else {
-          seguidas++; if (++x.vez < 3 && seguidas < 10) { fila.push(x); pausa = Math.min(12000, 2500 * seguidas); } else { (x.ia ? erroIA : semResposta).set(x.id, e.message); if (x.ia) guardarPendentes([...pendentes, { id: x.id, ia: x.ia }]); conta.feitos++; }
+          seguidas = e.semProduto ? 0 : seguidas + 1; if (!e.semProduto && ++x.vez < 3 && seguidas < 10) { fila.push(x); pausa = Math.min(12000, 2500 * seguidas); } else { (x.ia ? erroIA : semResposta).set(x.id, e.message); if (x.ia) guardarPendentes([...pendentes, { id: x.id, ia: x.ia }]); conta.feitos++; }
         }
       }
       emCurso.delete(x); guardarFila(); andar(); if (pausa) await dorme(pausa);

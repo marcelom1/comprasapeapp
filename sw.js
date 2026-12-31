@@ -1,5 +1,5 @@
 // Cache das telas para abrir sem internet. Aumente a versão ao publicar mudanças nas telas.
-const CACHE = 'compras-v27';
+const CACHE = 'compras-v28';
 const TELAS = ['./', './index.html', './css/app.css', './js/app.js', './js/store.js', './js/precos.js', './js/lojas.js', './js/ia.js', './js/plano.js', './js/config.js', './js/demo.js', './vendor/firebase.js', './vendor/fonte.woff2', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(TELAS.map(u => new Request(u, { cache: 'reload' })))).catch(() => {})); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('compras-') && k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });

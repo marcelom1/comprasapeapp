@@ -358,10 +358,13 @@ test('escolhas da IA: só o produto indicado, e uma busca do Google por item', a
 test('a IA explica a escolha sem inventar preço, e resposta torta não quebra', async () => {
   const real = globalThis.fetch; let resp, corpo = ''; globalThis.fetch = async (u, op) => { corpo = op.body; return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(resp) }] } }] }) }; };
   try {
-    resp = { resumo: 'Veja o tamanho. Custa R$ 100.', produtos: [{ nome: 'Varal Mor', marca: 'null', modelo: null, termo: 'varal de chão', porque: 'É firme. Sai por R$ 99.', atencao: 'nenhum', anuncio: 0 }, { nome: 'Repetido', termo: 'Varal de Chão', porque: 'x' }, { nome: 'Sem motivo', termo: 'z' }, null] };
+    resp = { resumo: 'Veja o tamanho. Custa R$ 100.', produtos: [{ nome: 'Varal Mor', marca: 'null', modelo: null, termo: 'varal de chão', porque: 'É firme. Sai por R$ 99.', atencao: 'nenhum', anuncio: 0 }, { nome: 'Repetido', termo: 'Varal de Chão', porque: 'x' }, { termo: 'sem nome' }, null] };
     const r = await escolherMelhores('k', { nome: 'Varal' }, [{ fonte: 'ml', id: 'a', titulo: 'Varal A', loja: 'L', preco: 99 }], { peso: 'qualidade', pedido: 'cabe em 60 cm' });
     assert.equal(r.resumo, 'Veja o tamanho.'); assert.equal(r.lista.length, 1); assert.equal(r.lista[0].porque, 'É firme.'); assert.equal(r.lista[0].marca, null); assert.equal(r.lista[0].atencao, null); assert.equal(r.lista[0].ref.id, 'a'); assert.match(corpo, /durabilidade/); assert.match(corpo, /cabe em 60 cm/);
     assert.match(corpo, /Varal A/); const livre = await escolherMelhores('k', { nome: 'Varal' }, null, { semLoja: ['Varal Raro'] }); assert.equal(livre.lista[0].ref, null, 'escolha livre não aponta anúncio'); assert.ok(!/an[uú]ncio/i.test(corpo), 'nem fala em anúncios'); assert.match(corpo, /Varal Raro/);
-    for (resp of [{}, { produtos: 'x' }, []]) await assert.rejects(escolherMelhores('k', { nome: 'V' }, []), /não conseguiu indicar/);
+    for (resp of [{}, { produtos: 'x' }, []]) await assert.rejects(escolherMelhores('k', { nome: 'V' }, []), /sem indicar nenhum produto/); assert.match(corpo, /veio sem nenhum produto/, 'insiste uma vez');
+    resp = { resumo: 'Isso não existe.', produtos: [] }; await assert.rejects(escolherMelhores('k', { nome: 'V' }, null), /Ela disse: Isso não existe/);
+    const c = { nome: 'Cooktop indução 5 bocas', termo: 'cooktop indução 5 bocas', porque: 'Custa menos de 2 mil reais.' };
+    for (resp of [{ produtos: [c] }, [{ resumo: 'x', produtos: [c] }], { produtos: c }, { indicacoes: [c] }, [c], c]) { const z = (await escolherMelhores('k', { nome: 'Fogão indução 5 bocas' }, null)).lista; assert.equal(z[0]?.nome, c.nome, JSON.stringify(resp)); assert.ok(z[0].porque && !/reais/.test(z[0].porque)); }
   } finally { globalThis.fetch = real; }
 });
