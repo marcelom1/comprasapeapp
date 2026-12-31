@@ -35,7 +35,7 @@ public class MainActivity extends Activity {
     private android.widget.FrameLayout root;
     private android.widget.LinearLayout rescue;     // tela de recuperação (quando o app não abre)
     private ValueCallback<Uri[]> fileCallback;
-    private String pendingSave;                     // texto do arquivo esperando o usuário escolher onde salvar
+    private byte[] pendingSave;                     // texto do arquivo esperando o usuário escolher onde salvar
     private boolean pageReady, jsReady;
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable watchdog = () -> { if (!jsReady) showRescue(); };
@@ -219,11 +219,11 @@ public class MainActivity extends Activity {
         }
         if (req == GOOGLE) { respostaClassica(data); return; }
         if (req == SAVE_FILE) {
-            String text = pendingSave; pendingSave = null;
+            byte[] text = pendingSave; pendingSave = null;
             boolean ok = false;
             if (res == RESULT_OK && data != null && data.getData() != null && text != null) {
                 try (OutputStream out = getContentResolver().openOutputStream(data.getData())) {
-                    out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)); ok = true;
+                    out.write(text); ok = true;
                 } catch (Exception e) { ok = false; }
             }
             js("window.onFileSaved && onFileSaved(" + (ok ? "true" : (res == RESULT_OK ? "false" : "null")) + ")");
@@ -239,14 +239,33 @@ public class MainActivity extends Activity {
     void js(String code) { runOnUiThread(() -> web.evaluateJavascript(code, null)); }
 
     /** "Salvar como" do Android (Downloads, Drive...): o WebView não salva downloads sozinho. */
-    void saveFile(String name, String text) {
+    void saveFile(String name, String text) { salvar(name, text.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+    private void salvar(String name, byte[] text) {
         runOnUiThread(() -> {
             pendingSave = text;
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("application/json").putExtra(Intent.EXTRA_TITLE, name);
+                    .setType(ApkProvider.tipo(name)).putExtra(Intent.EXTRA_TITLE, name);
             try { startActivityForResult(i, SAVE_FILE); }
             catch (Exception e) { pendingSave = null; js("window.onFileSaved && onFileSaved(false)"); }
         });
+    }
+
+    /** Abre o "Compartilhar" do Android com o arquivo (ou só o texto), para mandar no WhatsApp, no e-mail, no Drive... */
+    private void compartilhar(String nome, byte[] dados, String texto) {
+        try {
+            Intent i = new Intent(Intent.ACTION_SEND);
+            if (dados == null) i.setType("text/plain").putExtra(Intent.EXTRA_TEXT, texto);
+            else {
+                java.io.File f = ApkProvider.exportado(this, nome);
+                try (OutputStream out = new java.io.FileOutputStream(f)) { out.write(dados); }
+                Uri uri = Uri.parse("content://" + getPackageName() + ".apk/exportar/" + f.getName());
+                i.setType(ApkProvider.tipo(f.getName())).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                i.setClipData(android.content.ClipData.newRawUri(f.getName(), uri));
+            }
+            Intent c = Intent.createChooser(i, null).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            c.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, new android.content.ComponentName[]{getComponentName()});   // o próprio app também recebe links
+            startActivity(c);
+        } catch (Exception e) { js("window.onFileSaved && onFileSaved(false)"); }
     }
 
     /** Login com Google pela janela nativa (Credential Manager). Devolve o idToken para as telas, que entram no Firebase com ele. */
@@ -457,6 +476,10 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void notificar(String texto) { if (!aberto) ui.post(() -> TrabalhoService.resultado(MainActivity.this, texto)); }
         @JavascriptInterface public String compartilhado() { String t = recebido; recebido = null; return t == null ? "" : t; }
         @JavascriptInterface public void saveFile(String name, String text) { MainActivity.this.saveFile(name, text); }
+        /** Arquivo da exportação, em base64: compartilhar com outro app ou guardar no celular. */
+        @JavascriptInterface public void enviarArquivo(String nome, String b64) { byte[] d = android.util.Base64.decode(b64, android.util.Base64.DEFAULT); ui.post(() -> compartilhar(nome, d, null)); }
+        @JavascriptInterface public void salvarArquivo(String nome, String b64) { byte[] d = android.util.Base64.decode(b64, android.util.Base64.DEFAULT); ui.post(() -> salvar(nome, d)); }
+        @JavascriptInterface public void enviarTexto(String texto) { ui.post(() -> compartilhar(null, null, texto)); }
         @JavascriptInterface public void googleSignIn(String webClientId) { MainActivity.this.googleSignIn(webClientId); }
         @JavascriptInterface public boolean canInstall() {
             return Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls();

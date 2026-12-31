@@ -6,6 +6,7 @@ import { daMao, daEscolha, termoDoTitulo, outraMedida, comReferencia, ignorada, 
 import { DIRETAS, acharLink, lerLink, lerPagina, ofertaVtex, ondeProcurar, robotsPermite } from '../js/lojas.js';
 import { BASICO, contaMudanca, etapaDe, jaCoberto, oQueConferir, textoLista, assinatura, paresDe, repetidosParaDecidir } from '../js/plano.js';
 import { TIPOS, COMODOS } from '../js/config.js';
+import { linhas, planilha, pagina, texto, somar } from '../js/exportar.js';
 import { escolherMelhores, conferirOfertas, extrairJson, compararFoto, perguntar, separarItens, acharRepetidos } from '../js/ia.js';
 import { passar, abrirBanco, paraFs, deFs, semanaPar } from '../robo/robo.mjs';
 
@@ -367,4 +368,12 @@ test('a IA explica a escolha sem inventar preço, e resposta torta não quebra',
     const c = { nome: 'Cooktop indução 5 bocas', termo: 'cooktop indução 5 bocas', porque: 'Custa menos de 2 mil reais.' };
     for (resp of [{ produtos: [c] }, [{ resumo: 'x', produtos: [c] }], { produtos: c }, { indicacoes: [c] }, [c], c]) { const z = (await escolherMelhores('k', { nome: 'Fogão indução 5 bocas' }, null)).lista; assert.equal(z[0]?.nome, c.nome, JSON.stringify(resp)); assert.ok(z[0].porque && !/reais/.test(z[0].porque)); }
   } finally { globalThis.fetch = real; }
+});
+test('exportar: link, valor e total certos nos três formatos, sem deixar passar código', () => {
+  const o = (preco, titulo, link) => ({ preco, titulo, loja: 'Loja & Cia', link, em: '2026-12-31' }), cs = [{ id: 'q', nome: 'Quarto' }, { id: 'c', nome: 'Cozinha' }];
+  const l = linhas([{ nome: 'Copos', qtd: 12, comodo: 'c', status: 'falta', melhor: o(40.5, 'Jogo 6 peças', 'https://l.com.br/b?a=1&b=2') }, { nome: 'Cama <b>x</b>', comodo: 'q', status: 'falta', alvo: 900, obs: '=1+1' }, { nome: 'TV', comodo: 'q', status: 'tenho' }, { nome: 'Mesa', comodo: 'c', status: 'comprado', pago: 300, melhor: o(1, 'M', 'https://l.com.br/m') }, { nome: 'Vaso', comodo: 'c', status: 'falta', escolhida: o(10, 'V', 'javascript:alert(1)'), melhor: o(5, 'W', 'https://l.com.br/w') }], cs);
+  assert.deepEqual(l.map(i => [i.nome, i.total, i.link]), [['Cama <b>x</b>', 900, ''], ['Copos', 81, 'https://l.com.br/b?a=1&b=2'], ['Mesa', 300, 'https://l.com.br/m'], ['Vaso', 10, '']]); assert.equal(somar(l), 1291);
+  const t = texto(l, '2027-01-04'); assert.match(t, /Copos \(12\): R\$ 81,00, Loja & Cia\nhttps:\/\/l\.com\.br\/b\?a=1&b=2/); assert.match(t, /Total: R\$ 1\.291,00/); assert.match(t, /Mesa: R\$ 300,00, comprado/);
+  const h = pagina(l, '2027-01-04'); assert.ok(!h.includes('<b>x</b>') && !h.includes('javascript:')); assert.ok(h.includes('href="https://l.com.br/b?a=1&amp;b=2"')); assert.match(h, /2 pacotes de R\$ 40,50/);
+  const b = Buffer.from(planilha(l)), s = b.toString(); assert.equal(b.readUInt32LE(0), 0x04034b50); assert.match(s, /Target="https:\/\/l\.com\.br\/b\?a=1&amp;b=2" TargetMode="External"/); assert.match(s, /<f>SUM\(H2:H5\)<\/f><v>1291<\/v>/); assert.ok(s.includes('>=1+1</t>'), 'vai como texto, não como fórmula'); assert.ok(planilha([]).length > 500);
 });

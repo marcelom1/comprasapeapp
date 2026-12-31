@@ -1,5 +1,6 @@
 import * as S from './store.js';
 import * as P from './precos.js';
+import * as X from './exportar.js';
 import { ondeProcurar } from './lojas.js';
 import * as IA from './ia.js';
 import { ETAPAS, BASICO, etapaDe, jaCoberto, oQueConferir, contaMudanca, textoLista, assinatura, paresDe, repetidosParaDecidir } from './plano.js';
@@ -191,7 +192,7 @@ function botoesIA(ver = true) {
   if (f) return ver ? `<button data-a="verEscolhas">${gira}Analisando, ${f === 1 ? 'falta 1' : `faltam ${f}`}</button>` : '';
   return `${c ? `<button class="pri" data-a="continuarIA">Continuar a análise (${c})</button>` : ''}<button class="${c || n ? '' : 'pri'}" data-a="melhorTodos">Analisar todos com a IA</button>${ver && n ? `<button data-a="verEscolhas">Ver análises (${n})</button>` : ''}`;
 }
-const melhoresHtml = () => filtro.status === 'falta' && itens().some(i => !comprado(i)) ? `<div class="linha" style="margin-top:16px">${botoesIA()}</div>` : '';
+const melhoresHtml = () => filtro.status === 'falta' && itens().some(i => !comprado(i)) ? `<div class="linha" style="margin-top:16px">${botoesIA()}<button data-a="exportar">Exportar com links e preços</button></div>` : '';
 /** Todas as indicações da IA em um lugar só. */
 function abrirEscolhas() {
   const cartao = i => { const e = i.escolhas || i.opiniao, x = i.escolhas ? e.lista[i.melhor?.e] || e.lista[0] : e.lista[0], v = i.escolhas ? unitario(i) : null;
@@ -817,7 +818,7 @@ function telaAjustes() {
   <section class="sec"><h2>Cômodos</h2><div id="edC" class="pilha" style="gap:8px">${ed(comodos(), 'comodos')}</div><div class="linha"><button class="peq" data-a="mais" data-k="edC">Adicionar cômodo</button><button class="pri peq" data-a="salvarGeral">Salvar</button></div></section>
   <section class="sec"><h2>Tipos</h2><div id="edT" class="pilha" style="gap:8px">${ed(tipos(), 'tipos')}</div><div class="linha"><button class="peq" data-a="mais" data-k="edT">Adicionar tipo</button><button class="pri peq" data-a="salvarGeral">Salvar</button></div></section>
   <section class="sec"><h2>Espaço das fotos</h2><p id="espaco">${espaco()}</p></section>
-  <section class="sec"><h2>Aplicativo</h2><p id="versao">${window.Android ? 'Versão ' + esc(Android.version()) : 'A busca nas lojas funciona no app Android.'}</p><div class="linha">${window.Android ? '<button data-a="atualizarApp">Procurar atualização</button>' : `<a href="https://github.com/${REPO}/releases/latest/download/ComprasDoApe.apk">Baixar o app Android</a>`}<button data-a="backup">Baixar backup</button></div></section>
+  <section class="sec"><h2>Aplicativo</h2><p id="versao">${window.Android ? 'Versão ' + esc(Android.version()) : 'A busca nas lojas funciona no app Android.'}</p><div class="linha">${window.Android ? '<button data-a="atualizarApp">Procurar atualização</button>' : `<a href="https://github.com/${REPO}/releases/latest/download/ComprasDoApe.apk">Baixar o app Android</a>`}<button data-a="exportar">Exportar a lista</button><button data-a="backup">Baixar backup</button></div></section>
   <section class="sec" style="border:0"><p class="nota">${S.demo ? 'Você está vendo dados de exemplo.' : 'Conta: ' + esc(S.usuario?.email)}</p><div><button class="perigo" data-a="sair">${S.demo ? 'Sair da demonstração' : 'Sair da conta'}</button></div></section>`;
   if (comFoto().some(([, d]) => !d.kb)) medirFotos();
   $('#fIA').onsubmit = e => {
@@ -844,6 +845,38 @@ function salvarGeral() {
   document.activeElement?.blur(); S.salvar('config', 'geral', { comodos: c, tipos: t }); avisar('Salvo.');
 }
 
+// ================= exportar =================
+const FORMATOS = { xlsx: ['Planilha, para Excel ou Google Planilhas', l => X.planilha(l)], html: ['Página com links, para abrir ou imprimir', l => new TextEncoder().encode(X.pagina(l, hoje()))], texto: ['Mensagem de texto, para WhatsApp ou e-mail', l => X.texto(l, hoje())] };
+/** O que entra: por comprar, só uma etapa, ou tudo com o que já foi comprado. */
+function escolhidos(quais) {
+  const l = itens(), falta = l.filter(i => !comprado(i)); return X.linhas(quais === 'tudo' ? l : quais === 'falta' ? falta : falta.filter(i => etapaDe(i) === quais), comodos());
+}
+function abrirExportar() {
+  const falta = itens().filter(i => !comprado(i)).length, tudo = X.linhas(itens(), comodos()).length; if (!tudo) return avisar('Não há itens para exportar.');
+  const et = ETAPAS.map(e => [e, escolhidos(e.id).length]).filter(([, n]) => n);
+  abrirFolha('Exportar a lista', `<form id="fEx" class="pilha"><label>O que entra<select name="quais">${falta ? `<option value="falta">Tudo o que falta comprar (${falta})</option>` : ''}${et.length > 1 ? et.map(([e, n]) => `<option value="${e.id}">Só ${esc(e.nome)} (${n})</option>`).join('') : ''}${tudo > falta ? `<option value="tudo">Tudo, com o que já foi comprado (${tudo})</option>` : ''}</select></label>
+    <label>Formato<select name="formato">${Object.entries(FORMATOS).map(([k, [n]]) => `<option value="${k}">${n}</option>`).join('')}</select></label></form><div id="exInfo"></div>`);
+  const mostrar = () => {
+    const f = $('#fEx'), l = escolhidos(f.quais.value), sem = l.filter(i => !i.link && i.situacao !== 'Comprado').length, txt = f.formato.value === 'texto', novo = !window.Android || !!Android.enviarArquivo;
+    const botoes = txt ? `${window.Android?.enviarTexto ? '<button class="pri" data-a="exMandar">Compartilhar</button>' : ''}<button class="${window.Android?.enviarTexto ? '' : 'pri'}" data-a="exCopiar">Copiar o texto</button>`
+      : !novo ? '<button class="pri" data-a="atualizarApp">Atualizar o app</button>' : window.Android ? '<button class="pri" data-a="exMandar">Compartilhar</button><button data-a="exSalvar">Salvar no celular</button>' : '<button class="pri" data-a="exSalvar">Baixar</button>';
+    $('#exInfo').innerHTML = `<p style="margin-top:16px"><b>${l.length} ${l.length === 1 ? 'item' : 'itens'}, ${reais(X.somar(l), 1)}</b></p><p class="nota">Cada item vai com produto, loja, valor e link de compra, pelo preço da última busca e sem frete.${sem ? ` ${sem === 1 ? '1 ainda não tem' : `${sem} ainda não têm`} oferta e ${sem === 1 ? 'vai' : 'vão'} sem link.` : ''}</p>${!novo && !txt ? '<p class="nota" style="margin-top:8px">Para mandar arquivos, este app precisa da versão nova. A mensagem de texto já funciona nesta.</p>' : ''}<div class="linha" style="margin-top:14px">${botoes}</div>`;
+  };
+  $('#fEx').onchange = mostrar; $('#fEx').onsubmit = e => e.preventDefault(); mostrar();
+}
+const base64 = b => { let s = ''; for (let k = 0; k < b.length; k += 8192) s += String.fromCharCode(...b.subarray(k, k + 8192)); return btoa(s); };
+async function exportar(como) {
+  const f = $('#fEx'), k = f.formato.value, dados = FORMATOS[k][1](escolhidos(f.quais.value)), nome = `lista-do-ape-${hoje()}.${k}`;
+  if (como === 'copiar') { await copiar(dados); return avisar('Copiado. Agora é só colar na conversa.'); }
+  if (k === 'texto') return Android.enviarTexto(dados);
+  if (window.Android) return Android[como === 'mandar' ? 'enviarArquivo' : 'salvarArquivo'](nome, base64(dados));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([dados], { type: k === 'html' ? 'text/html' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); a.download = nome; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+async function copiar(t) {
+  try { return await navigator.clipboard.writeText(t); } catch { }
+  const c = document.createElement('textarea'); c.value = t; c.style.cssText = 'position:fixed;top:0;opacity:0'; $('#folha').append(c); c.select(); const ok = document.execCommand('copy'); c.remove(); if (!ok) throw new Error('O celular não deixou copiar. Tente de novo.');
+}
+
 // ================= atualização do app Android =================
 let novaVersao = null;
 async function procurarVersao(mostrar) {
@@ -862,7 +895,7 @@ function instalar() {
 }
 window.onUpdateProgress = p => { if (p % 20 === 0) avisar(p < 100 ? `Baixando a atualização, ${p}%` : 'Pronto. Confirme na tela do Android.'); };
 window.onUpdateError = m => avisar('Não consegui baixar a atualização: ' + m);
-window.onFileSaved = ok => { if (ok) avisar('Backup salvo.'); else if (ok === false) avisar('Não consegui salvar o backup.'); };
+window.onFileSaved = ok => { if (ok) avisar('Arquivo salvo.'); else if (ok === false) avisar('Não consegui salvar ou mandar o arquivo.'); };
 window.onAndroidBack = () => { if ($('#perg').open) { $('#perg').close(); return true; } if (folha?.trava) return true; if (folha) { voltar(); return true; } if (tela !== 'inicio' && !$('#app').hidden) { ir('inicio'); return true; } return false; };
 
 // ================= ações =================
@@ -883,6 +916,7 @@ const ACOES = {
   comprei: async b => { const i = S.dados.itens[b.dataset.id], v = unitario(i); const r = await perguntar('Quanto você pagou?', `<label>Valor total${i.qtd > 1 ? ` das ${i.qtd} unidades` : ''}<input name="v" inputmode="decimal" value="${v ? custo(i).toFixed(2).replace('.', ',') : ''}"></label>`, 'Comprei'); if (r) { S.salvar('itens', i.id, { status: 'comprado', pago: P.numero(r.v), compradoEm: hoje() }); avisar(`${i.nome} comprado.`); } },
   desfazer: b => S.salvar('itens', b.dataset.id, { status: 'falta', pago: null, compradoEm: null }),
   iguais: async b => { const o = (await S.ler('ofertas', b.dataset.id))?.lista.find(x => P.mesma(x, { fonte: b.dataset.f, id: b.dataset.o })); if (o) await usarReferencia(b.dataset.id, o); },
+  exportar: () => abrirExportar(), exMandar: b => comEspera(b, 'Preparando', async () => exportar('mandar')), exSalvar: b => comEspera(b, 'Preparando', async () => exportar('salvar')), exCopiar: b => comEspera(b, 'Copiando', () => exportar('copiar')),
   melhorTodos: () => melhorDeTodos(), continuarIA: () => continuarIA(), verEscolhas: () => abrirEscolhas(), pararIA: () => { pararIA(); avisar('Parado. O que já foi analisado fica, e dá para continuar depois.'); folha?.redesenha?.(); },
   abrirEscolha: b => { ordem = [...document.querySelectorAll('#folha .escolha .item')].map(x => x.dataset.id); abrirItem(b.dataset.id); origem = abrirEscolhas; },
   tirarOpiniao: b => S.salvar('itens', b.dataset.id, { opiniao: null }),

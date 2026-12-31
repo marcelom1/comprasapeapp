@@ -221,6 +221,14 @@ await pg.click('[data-a=verSug]'); await pg.locator('[data-a=aprovarCom]').first
     await pg.click('#folha [data-a=continuarIA]'); await pg.waitForFunction(() => document.querySelector('#trabalho').hidden && /À venda agora/.test(document.querySelector('#folha').textContent) && !/parou antes/.test(document.querySelector('#folha').textContent)); await pg.evaluate(() => { window.setTimeout = window.__st; }); assert.equal(await pg.evaluate(() => localStorage.getItem('compras-pendentes')), null); await pg.click('#folha header [data-a=fechar]');
     await pg.evaluate(async () => { const fb = await import('/vendor/firebase.js'); for (const [id, i] of Object.entries(globalThis.__docs.itens)) await fb.setDoc(fb.doc(0, 'itens', id), { escolhas: null, opiniao: null }, { merge: true }); });
   }
+  // exportar com links e valores
+  {
+    await pg.click('#nav [data-t=lista]'); await pg.click('#lst [data-a=exportar]'); assert.match(await pg.textContent('#exInfo'), /precisa da versão nova/); await pg.selectOption('#fEx [name=formato]', 'texto'); assert.ok(await pg.isVisible('[data-a=exCopiar]')); await pg.click('#folha header [data-a=fechar]');
+    await pg.evaluate(() => { window.__env = []; Object.assign(Android, { enviarArquivo: (...a) => window.__env.push(['mandar', ...a]), salvarArquivo: (...a) => window.__env.push(['salvar', ...a]), enviarTexto: t => window.__env.push(['texto', t]) }); });
+    await pg.click('#lst [data-a=exportar]'); await foto1('-exportar'); assert.match(await pg.textContent('#exInfo'), /\d+ ite[\s\S]*R\$/); await pg.click('[data-a=exMandar]'); await pg.click('[data-a=exSalvar]'); await pg.selectOption('#fEx [name=formato]', 'html'); await pg.click('[data-a=exSalvar]'); await pg.selectOption('#fEx [name=formato]', 'texto'); await pg.click('[data-a=exMandar]');
+    const env = await pg.evaluate(() => window.__env); assert.deepEqual(env.map(e => e[0]), ['mandar', 'salvar', 'salvar', 'texto']); assert.match(env[0][1], /^lista-do-ape-\d{4}-\d\d-\d\d\.xlsx$/); assert.equal(Buffer.from(env[0][2], 'base64').subarray(0, 2).toString(), 'PK'); assert.match(Buffer.from(env[2][2], 'base64').toString(), /mercadolivre\.com\.br\/p\//); assert.match(env[3][1], /Total: R\$/);
+    await pg.evaluate(() => { for (const k of ['enviarArquivo', 'salvarArquivo', 'enviarTexto']) delete Android[k]; }); await pg.click('#folha header [data-a=fechar]');
+  }
   // Ajustes continua salvando cômodos sem apagar o plano
   await pg.click('#nav [data-t=ajustes]'); await pg.locator('[data-a=salvarGeral]').first().click(); await ate(() => globalThis.__docs.config.geral.comodos?.length && globalThis.__docs.config.geral.plano?.guardado === 300, 'plano continua');
   await pg.evaluate(async () => { const fb = await import('/vendor/firebase.js'); for (const [id, i] of Object.entries(globalThis.__docs.itens)) if (['Fogão 4 bocas', 'Copos', 'Tábua de corte'].includes(i.nome)) await fb.deleteDoc(fb.doc(0, 'itens', id)); });
