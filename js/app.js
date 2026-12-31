@@ -195,7 +195,7 @@ const melhoresHtml = () => filtro.status === 'falta' && itens().some(i => !compr
 /** Todas as indicações da IA em um lugar só. */
 function abrirEscolhas() {
   const cartao = i => { const e = i.escolhas || i.opiniao, x = i.escolhas ? e.lista[i.melhor?.e] || e.lista[0] : e.lista[0], v = i.escolhas ? unitario(i) : null;
-    return `<article class="escolha"><button class="item" data-a="abrirEscolha" data-id="${esc(i.id)}">${mini(i)}<span><span class="nome">${esc(i.nome)}</span><span class="det">${esc(x.nome)}</span></span><span class="preco num">${v != null ? preco(v) : ''}${i.escolhas && i.melhor?.loja ? `<small>${esc(i.melhor.loja)}</small>` : ''}</span></button><p>${esc(x.porque)}</p></article>`; };
+    return `<article class="escolha"><button class="item" data-a="abrirEscolha" data-id="${esc(i.id)}">${mini(i)}<span><span class="nome">${esc(i.nome)}</span><span class="det">${esc(x.nome)}</span>${i.escolhas && i.melhor?.loja ? `<span class="det">${esc(i.melhor.loja)}</span>` : ''}</span><span class="preco num">${v != null ? preco(v) : ''}</span></button><p>${esc(x.porque)}</p></article>`; };
   const corpo = () => {
     const l = comMelhor(), com = l.filter(i => i.escolhas), sem = l.filter(i => !i.escolhas), f = naFilaIA(), ruins = [...erroIA].filter(([id]) => S.dados.itens[id]);
     return `${f ? `<div class="faixa"><p role="status">${gira}A IA está analisando. ${f === 1 ? 'Falta 1 item' : `Faltam ${f} itens`}.</p><p class="nota">Pode sair desta tela: os resultados vão aparecendo aqui.</p><button class="peq" data-a="pararIA">Parar</button></div>` : ''}
