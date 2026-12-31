@@ -38,7 +38,7 @@ function tarefa(id, t) { if (t) tarefas.set(id, { ...tarefas.get(id), ...t }); e
 /** O indicador do topo, visível em qualquer tela. */
 function mostrarTrabalho() {
   const l = [...tarefas.values()], conta = l.filter(t => t.total), f = conta.reduce((s, t) => s + t.feitos, 0), n = conta.reduce((s, t) => s + t.total, 0);
-  const e = $('#trabalho'), texto = l.some(t => t.fase === 'lendo') ? 'Lendo a foto' : n ? `${l.some(t => t.ia) ? 'Escolhendo os melhores' : 'Preços'}, ${f} de ${n}` : l.some(t => t.fase === 'ia') ? 'A IA está escolhendo' : l.length ? 'Buscando preços' : '';
+  const e = $('#trabalho'), texto = l.some(t => t.fase === 'lendo') ? 'Lendo a foto' : n ? `${l.some(t => t.ia) ? 'Análise da IA' : 'Preços'}, ${f} de ${n}` : l.some(t => t.fase === 'ia') ? 'A IA está escolhendo' : l.length ? 'Buscando preços' : '';
   e.hidden = !texto; $('#situacao').hidden = !!texto; if (e.dataset.t !== texto) { e.dataset.t = texto; e.innerHTML = gira + esc(texto); window.Android?.trabalho?.(texto); }
 }
 
@@ -124,7 +124,7 @@ async function aVista() { while (parado()) await dorme(700); }
 /** lista: [{ id, google, ia }]. google = pode gastar o Google Shopping com este item. ia = { peso, pedido }: a IA escolhe os melhores antes de buscar. */
 function enfileirar(lista) {
   for (const x of lista) {
-    semResposta.delete(x.id); if (x.ia) erroIA.delete(x.id);
+    semResposta.delete(x.id); if (x.ia) { erroIA.delete(x.id); if (pendentes.some(y => y.id === x.id)) guardarPendentes(pendentes.filter(y => y.id !== x.id)); }
     const ja = fila.find(y => y.id === x.id) || [...emCurso].find(y => y.id === x.id && (!x.ia || y.ia));
     if (x.ia && !ja?.ia) conta.ia++;
     if (ja) { ja.google ||= x.google; ja.ia ||= x.ia; } else { fila.push({ ...x, vez: 0 }); conta.total++; }
@@ -147,7 +147,7 @@ async function correrFila() {
         else if (x.ia && e.limite) { fila.unshift(x); pausa = 45000; }      // costuma ser o limite por minuto: espera e tenta de novo
         else if (saiu >= comecou && !segue() || parado()) fila.push(x);       // a culpa não foi da loja: não conta como tentativa
         else {
-          seguidas++; if (++x.vez < 3 && seguidas < 10) { fila.push(x); pausa = Math.min(12000, 2500 * seguidas); } else { (x.ia ? erroIA : semResposta).set(x.id, e.message); conta.feitos++; }
+          seguidas++; if (++x.vez < 3 && seguidas < 10) { fila.push(x); pausa = Math.min(12000, 2500 * seguidas); } else { (x.ia ? erroIA : semResposta).set(x.id, e.message); if (x.ia) guardarPendentes([...pendentes, { id: x.id, ia: x.ia }]); conta.feitos++; }
         }
       }
       emCurso.delete(x); guardarFila(); andar(); if (pausa) await dorme(pausa);
@@ -155,11 +155,15 @@ async function correrFila() {
   };
   await Promise.all([leva(), leva()]);
   const { achou, ia, escolheu, semLoja } = conta, total = conta.total - ia, n = semResposta.size; conta = zero(); correndo = null; tarefa('todos', null);
-  avisar([paradaIA && !escolheu && !semLoja ? `A IA não conseguiu escolher. ${paradaIA}` : ia ? `A IA escolheu para ${escolheu + semLoja} ${escolheu + semLoja === 1 ? 'item' : 'itens'}. Veja em Escolhas da IA, na Lista.${paradaIA ? ' ' + paradaIA : ''}` : '', total > 0 ? `Preços atualizados: ${achou} de ${total} ${total === 1 ? 'item' : 'itens'} com oferta.${n ? ` ${n} sem resposta das lojas. Veja o motivo na Lista.` : ''}` : ''].filter(Boolean).join(' '));
+  avisar([paradaIA && !escolheu && !semLoja ? `A IA não conseguiu escolher. ${paradaIA}` : ia ? `A IA escolheu para ${escolheu + semLoja} ${escolheu + semLoja === 1 ? 'item' : 'itens'}. Veja em Ver análises, na Lista.${paradaIA ? ' ' + paradaIA : ''}` : '', total > 0 ? `Preços atualizados: ${achou} de ${total} ${total === 1 ? 'item' : 'itens'} com oferta.${n ? ` ${n} sem resposta das lojas. Veja o motivo na Lista.` : ''}` : ''].filter(Boolean).join(' '));
 }
 /** Tira da fila as escolhas que ainda não começaram. O que já foi escolhido fica. */
+/** O que a IA ainda ia analisar quando parou, para continuar depois, mesmo fechando o app. */
+let pendentes = (() => { try { return JSON.parse(local.ler('pendentes') || '[]'); } catch { return []; } })();
+const guardarPendentes = l => { pendentes = l; local.por('pendentes', l.length ? JSON.stringify(l) : ''); };
+const aContinuar = () => pendentes.filter(x => S.dados.itens[x.id] && !comprado(S.dados.itens[x.id]) && !naFila(x.id));
 function pararIA() {
-  const n = fila.filter(x => x.ia).length; fila = fila.filter(x => !x.ia); conta.total -= n; conta.ia -= n; guardarFila(); if (correndo) andar();
+  const n = fila.filter(x => x.ia).length; guardarPendentes([...pendentes, ...fila.filter(x => x.ia).map(x => ({ id: x.id, ia: x.ia }))]); fila = fila.filter(x => !x.ia); conta.total -= n; conta.ia -= n; guardarFila(); if (correndo) andar();
 }
 /** Itens para a IA escolher: por comprar, sem escolha ainda e sem um anúncio que a própria pessoa já tenha definido. */
 const semMelhor = () => itens().filter(i => !comprado(i) && !i.escolhas && !i.opiniao && !i.modelo && !i.escolhida && !i.links?.length);
@@ -169,31 +173,40 @@ async function melhorDeTodos() {
   if (!chaveIA()) return avisar('Para isso o app precisa da chave do Gemini. Cadastre em Ajustes.');
   if (!podeBuscar()) return avisar(window.Android ? 'Atualize o app em Ajustes, ou cadastre as chaves das lojas.' : 'A busca de preços funciona no app Android.');
   if (naFilaIA()) return abrirEscolhas();
-  const l = semMelhor(), p = l.filter(i => i.acompanhar !== false), feitos = comMelhor(), vendo = feitos.filter(i => !(i.escolhas || i.opiniao).livre); if (!l.length && !feitos.length) return avisar('Não há itens para a IA escolher.');
-  const r = await perguntar('Descobrir o melhor de todos', `<label>Quais itens<select name="quais">${l.length ? `<option value="todos">Todos os que faltam (${l.length})</option>` : ''}${p.length && p.length < l.length ? `<option value="principais">Só os principais, sem as miudezas (${p.length})</option>` : ''}${vendo.length ? `<option value="vendo">De novo, os que ela escolheu vendo os anúncios (${vendo.length})</option>` : ''}${feitos.length > vendo.length ? `<option value="feitos">De novo, todos os que ela já escolheu (${feitos.length})</option>` : ''}</select></label><label style="margin-top:12px">O que pesa mais<select name="peso">${PESAR}</select></label>${COMO}<p class="nota" style="margin-top:10px">Para cada item, a IA indica até 3 produtos e explica por quê. A busca de preços passa a seguir só esses. Itens em que vocês já escolheram um anúncio ficam como estão.</p><p class="nota" style="margin-top:8px">Não gasta buscas do Google. Usa o limite grátis do Gemini: se ele acabar, o app para, e depois é só tocar de novo para continuar.</p>`, 'Descobrir');
-  if (!r) return; paradaIA = ''; const quais = { principais: p, vendo, feitos }[r.quais] || l;
+  const falta = semMelhor(), feitos = comMelhor(), todos = [...falta, ...feitos], p = todos.filter(i => i.acompanhar !== false), vendo = feitos.filter(i => !(i.escolhas || i.opiniao).livre), mesmo = itens().filter(i => !comprado(i));
+  if (!mesmo.length) return avisar('Não há itens por comprar.');
+  const op = (v, t, l, se = true) => l.length && se ? `<option value="${v}">${t} (${l.length})</option>` : '', dela = mesmo.length - todos.length;
+  const r = await perguntar('Analisar todos com a IA', `<label>Quais itens<select name="quais">${op('todos', 'Todos os itens', todos)}${op('principais', 'Só os principais, sem as miudezas', p, p.length < todos.length)}${op('falta', 'Só os que ainda não têm análise', falta, feitos.length > 0)}${op('vendo', 'De novo, os que ela escolheu vendo os anúncios', vendo, vendo.length < todos.length)}${op('mesmo', 'Todos, até os que têm anúncio escolhido por vocês', mesmo, dela > 0)}</select></label><label style="margin-top:12px">O que pesa mais<select name="peso">${PESAR}</select></label>${COMO}<p class="nota" style="margin-top:10px">Para cada item, a IA indica até 3 produtos e explica por quê. A busca de preços passa a seguir só esses.${dela ? ` ${dela === 1 ? '1 item tem' : `${dela} itens têm`} anúncio escolhido por vocês e só ${dela === 1 ? 'entra' : 'entram'} na última opção de "Quais itens".` : ''}</p><p class="nota" style="margin-top:8px">Não gasta buscas do Google. Usa o limite grátis do Gemini: se ele acabar, o app para e depois continua de onde parou.</p>`, 'Analisar');
+  if (!r) return; paradaIA = ''; guardarPendentes([]); erroIA.clear(); const quais = { principais: p, falta, vendo, mesmo }[r.quais] || todos;
   enfileirar(quais.filter(i => S.dados.itens[i.id]).map(i => ({ id: i.id, google: false, ia: { peso: r.peso, modo: r.modo } }))); avisar('A IA começou. Pode continuar usando o app.'); abrirEscolhas();
 }
-/** Atalho no alto da Lista: começa, mostra o andamento e leva ao resultado. */
-function melhoresHtml() {
-  const n = comMelhor().length, f = naFilaIA(), falta = semMelhor().length; if (filtro.status !== 'falta' || !n && !f && !falta) return '';
-  return `<div class="linha" style="margin-top:16px">${f || n ? `<button class="${f ? '' : 'pri'}" data-a="verEscolhas">${f ? `A IA está escolhendo, faltam ${f}` : `Escolhas da IA (${n})`}</button>` : ''}${!f && falta ? `<button data-a="melhorTodos">${n ? `Descobrir o melhor dos outros ${falta}` : 'Descobrir o melhor de todos'}</button>` : ''}</div>`;
+function continuarIA() {
+  if (!chaveIA()) return avisar('Para isso o app precisa da chave do Gemini. Cadastre em Ajustes.');
+  if (!podeBuscar()) return avisar('A busca de preços funciona no app Android.');
+  paradaIA = ''; const l = aContinuar(); if (!l.length) return; enfileirar(l.map(x => ({ id: x.id, google: false, ia: x.ia }))); abrirEscolhas();
 }
+/** Os botões da análise, sempre com os mesmos nomes: começar, continuar o que parou e ver o resultado. */
+function botoesIA(ver = true) {
+  const n = comMelhor().length, f = naFilaIA(), c = aContinuar().length;
+  if (f) return ver ? `<button data-a="verEscolhas">${gira}Analisando, ${f === 1 ? 'falta 1' : `faltam ${f}`}</button>` : '';
+  return `${c ? `<button class="pri" data-a="continuarIA">Continuar a análise (${c})</button>` : ''}<button class="${c || n ? '' : 'pri'}" data-a="melhorTodos">Analisar todos com a IA</button>${ver && n ? `<button data-a="verEscolhas">Ver análises (${n})</button>` : ''}`;
+}
+const melhoresHtml = () => filtro.status === 'falta' && itens().some(i => !comprado(i)) ? `<div class="linha" style="margin-top:16px">${botoesIA()}</div>` : '';
 /** Todas as indicações da IA em um lugar só. */
 function abrirEscolhas() {
   const cartao = i => { const e = i.escolhas || i.opiniao, x = i.escolhas ? e.lista[i.melhor?.e] || e.lista[0] : e.lista[0], v = i.escolhas ? unitario(i) : null;
     return `<article class="escolha"><button class="item" data-a="abrirEscolha" data-id="${esc(i.id)}">${mini(i)}<span><span class="nome">${esc(i.nome)}</span><span class="det">${esc(x.nome)}</span></span><span class="preco num">${v != null ? preco(v) : ''}${i.escolhas && i.melhor?.loja ? `<small>${esc(i.melhor.loja)}</small>` : ''}</span></button><p>${esc(x.porque)}</p></article>`; };
   const corpo = () => {
-    const l = comMelhor(), com = l.filter(i => i.escolhas), sem = l.filter(i => !i.escolhas), f = naFilaIA(), falta = semMelhor().length, ruins = [...erroIA].filter(([id]) => S.dados.itens[id]);
-    return `${f ? `<div class="faixa"><p role="status">${gira}A IA está escolhendo. Faltam ${f} ${f === 1 ? 'item' : 'itens'}.</p><p class="nota">Pode sair desta tela: os resultados vão aparecendo aqui.</p><button class="peq" data-a="pararIA">Parar</button></div>` : ''}
+    const l = comMelhor(), com = l.filter(i => i.escolhas), sem = l.filter(i => !i.escolhas), f = naFilaIA(), ruins = [...erroIA].filter(([id]) => S.dados.itens[id]);
+    return `${f ? `<div class="faixa"><p role="status">${gira}A IA está analisando. ${f === 1 ? 'Falta 1 item' : `Faltam ${f} itens`}.</p><p class="nota">Pode sair desta tela: os resultados vão aparecendo aqui.</p><button class="peq" data-a="pararIA">Parar</button></div>` : ''}
       ${!f && paradaIA ? `<div class="faixa"><p>A IA parou antes do fim.</p><p class="nota">${esc(paradaIA)}</p></div>` : ''}
-      ${!f && ruins.length ? `<div class="faixa"><p>${ruins.length === 1 ? '1 item ficou' : `${ruins.length} itens ficaram`} sem escolha: ${esc(ruins.map(([id]) => S.dados.itens[id].nome).join(', '))}.</p><p class="nota">${esc(ruins[0][1])}</p></div>` : ''}
-      ${!f && (falta || l.length) ? `<div style="margin:14px 0"><button class="${l.length ? '' : 'pri'}" data-a="melhorTodos">${!falta ? 'Escolher de novo' : l.length ? `Descobrir o melhor dos outros ${falta}` : 'Descobrir o melhor de todos'}</button></div>` : ''}
+      ${!f && ruins.length ? `<div class="faixa"><p>${ruins.length === 1 ? '1 item ficou' : `${ruins.length} itens ficaram`} sem análise: ${esc(ruins.map(([id]) => S.dados.itens[id].nome).join(', '))}.</p><p class="nota">${esc(ruins[0][1])}</p></div>` : ''}
+      ${f ? '' : `<div class="linha" style="margin:14px 0">${botoesIA(false)}</div>`}
       ${com.length ? `<section><h2>À venda agora</h2><p class="nota">Toque no item para ver as outras indicações, os motivos e o link da loja.</p>${com.map(cartao).join('')}</section>` : ''}
       ${sem.length ? `<section><h2>Sem loja no momento</h2><p class="nota">A IA indicou, mas nenhuma loja consultada tem agora. A busca destes itens continua pelo nome.</p>${sem.map(cartao).join('')}</section>` : ''}
-      ${l.length ? '<p class="nota">É a opinião da IA. Ela não leu avaliações nem testes: confira antes de comprar.</p>' : f ? '' : '<p>Nenhuma escolha ainda.</p>'}`;
+      ${l.length ? '<p class="nota">É a opinião da IA. Ela não leu avaliações nem testes: confira antes de comprar.</p>' : f ? '' : '<p>Nenhuma análise ainda.</p>'}`;
   };
-  abrirFolha('Escolhas da IA', corpo(), { redesenha: () => { $('.corpo').innerHTML = corpo(); } });
+  abrirFolha('Análises da IA', corpo(), { redesenha: () => { $('.corpo').innerHTML = corpo(); } });
 }
 function faixaSemResposta() {
   const l = [...semResposta].filter(([id]) => S.dados.itens[id] && !comprado(S.dados.itens[id])); if (!l.length || correndo) return '';
@@ -382,7 +395,7 @@ function abrirBasico() {
 const mini = i => imgBoa(i.mini || i.modelo?.img) ? `<img class="mini" src="${esc(i.mini || i.modelo.img)}" alt="" referrerpolicy="no-referrer">` : `<span class="mini" aria-hidden="true">${esc((i.nome || '?')[0].toUpperCase())}</span>`;
 function linhaItem(i) {
   const v = tenho(i) ? null : comprado(i) ? gastoCom(i) || null : unitario(i), dif = !comprado(i) && i.anterior && i.melhor ? (i.melhor.preco - i.anterior) / i.anterior : 0;
-  const det = naFila(i.id) ? [...emCurso, ...fila].some(x => x.id === i.id && x.ia) ? 'A IA vai escolher o melhor' : 'Buscando o preço' : tenho(i) ? 'Já temos' : comprado(i) ? `Comprado${i.compradoEm ? ' em ' + dataBR(i.compradoEm) : ''}` : i.melhor ? i.escolhida?.loja || (i.escolhas ? 'Escolha da IA, ' : '') + i.melhor.loja : i.alvo ? 'Seu preço máximo' : semResposta.has(i.id) ? 'As lojas não responderam' : i.precoEm ? 'Nenhuma oferta encontrada' : 'Sem preço ainda';
+  const det = naFila(i.id) ? [...emCurso, ...fila].some(x => x.id === i.id && x.ia) ? 'Na fila da análise' : 'Buscando o preço' : tenho(i) ? 'Já temos' : comprado(i) ? `Comprado${i.compradoEm ? ' em ' + dataBR(i.compradoEm) : ''}` : i.melhor ? i.escolhida?.loja || (i.escolhas ? 'Escolha da IA, ' : '') + i.melhor.loja : i.alvo ? 'Seu preço máximo' : semResposta.has(i.id) ? 'As lojas não responderam' : i.precoEm ? 'Nenhuma oferta encontrada' : 'Sem preço ainda';
   return `<button class="item ${comprado(i) ? 'feito' : ''}" data-a="abrir" data-id="${esc(i.id)}">${mini(i)}<span><span class="nome">${esc(i.nome)}${i.qtd > 1 ? ` (${i.qtd})` : ''}</span><span class="det">${esc(det)}</span></span>
     <span class="preco num">${v != null ? preco(v) : ''}${Math.abs(dif) >= .01 ? `<small class="${dif < 0 ? 'desceu' : 'subiu'}">${dif < 0 ? 'caiu' : 'subiu'} ${Math.round(Math.abs(dif) * 100)}%</small>` : ''}</span></button>`;
 }
@@ -793,6 +806,7 @@ function telaAjustes() {
   const seg = (n, t, v) => `<label>${t}<input name="${n}" type="password" autocomplete="off" placeholder="${v ? 'Salva. Digite para trocar' : ''}"></label>`;
   $('#t-ajustes').innerHTML = `
   <section class="sec"><h2>Atualização semanal</h2><p>${rob?.ultima ? `O robô passou em ${dataBR(rob.ultima.slice(0, 10))} e atualizou ${rob.itens ?? 0} itens.${rob.erro ? ' ' + esc(rob.erro) : ''}` : 'O robô ainda não rodou. Enquanto isso, atualize por aqui.'}</p><div><button data-a="todos" ${tarefas.has('todos') ? 'disabled' : ''}>${tarefas.has('todos') ? `Atualizando, ${tarefas.get('todos').feitos} de ${tarefas.get('todos').total}` : 'Atualizar todos agora'}</button></div></section>
+  <section class="sec"><h2>Análise da IA</h2><p>A IA indica os melhores produtos para cada item e explica por quê.</p><div class="linha">${botoesIA()}</div></section>
   <section class="sec"><h2>IA (Gemini)</h2><p class="nota">Lê as fotos, confere as ofertas e compara cada uma com a foto do item. A chave é grátis e fica só neste aparelho.</p>
     <form id="fIA" class="pilha">${seg('gemini', 'Chave do Gemini', chaveIA())}<label class="linha" style="flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" name="robo" ${c.gemini ? 'checked' : ''}><span>Usar também no robô semanal. Para isso ela fica guardada no seu banco de dados.</span></label><div class="linha"><button class="pri">Salvar e testar</button><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Criar chave grátis</a></div></form></section>
   <section class="sec"><h2>Lojas</h2><p>${P.listaDiretas()} são consultadas direto, sem chave.${window.Android && P.fontesProntas({}, { diretas: diretas() }).length < P.fontesProntas({}, { diretas: true }).length ? ' O robô já consulta todas. Para o botão Buscar preços fazer o mesmo, atualize o app no fim desta tela.' : ''}</p><p class="nota">As outras precisam de chave. Elas ficam no seu banco de dados, que só as contas liberadas leem, para o celular e o robô usarem as mesmas.</p>
@@ -869,7 +883,7 @@ const ACOES = {
   comprei: async b => { const i = S.dados.itens[b.dataset.id], v = unitario(i); const r = await perguntar('Quanto você pagou?', `<label>Valor total${i.qtd > 1 ? ` das ${i.qtd} unidades` : ''}<input name="v" inputmode="decimal" value="${v ? custo(i).toFixed(2).replace('.', ',') : ''}"></label>`, 'Comprei'); if (r) { S.salvar('itens', i.id, { status: 'comprado', pago: P.numero(r.v), compradoEm: hoje() }); avisar(`${i.nome} comprado.`); } },
   desfazer: b => S.salvar('itens', b.dataset.id, { status: 'falta', pago: null, compradoEm: null }),
   iguais: async b => { const o = (await S.ler('ofertas', b.dataset.id))?.lista.find(x => P.mesma(x, { fonte: b.dataset.f, id: b.dataset.o })); if (o) await usarReferencia(b.dataset.id, o); },
-  melhorTodos: () => melhorDeTodos(), verEscolhas: () => abrirEscolhas(), pararIA: () => { pararIA(); avisar('Parado. O que a IA já escolheu fica.'); folha?.redesenha?.(); },
+  melhorTodos: () => melhorDeTodos(), continuarIA: () => continuarIA(), verEscolhas: () => abrirEscolhas(), pararIA: () => { pararIA(); avisar('Parado. O que já foi analisado fica, e dá para continuar depois.'); folha?.redesenha?.(); },
   abrirEscolha: b => { ordem = [...document.querySelectorAll('#folha .escolha .item')].map(x => x.dataset.id); abrirItem(b.dataset.id); origem = abrirEscolhas; },
   tirarOpiniao: b => S.salvar('itens', b.dataset.id, { opiniao: null }),
   melhorIA: b => descobrirMelhor(b.dataset.id),
