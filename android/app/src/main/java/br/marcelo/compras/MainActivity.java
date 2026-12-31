@@ -28,7 +28,7 @@ import org.json.JSONObject;
  */
 public class MainActivity extends Activity {
     static final String BASE = "https://marcelom1.github.io/comprasapeapp/";
-    private static final int PICK_FILE = 1, SAVE_FILE = 2, TAKE_PHOTO = 3;
+    private static final int PICK_FILE = 1, SAVE_FILE = 2, TAKE_PHOTO = 3, GOOGLE = 4;
     private int BG;
 
     private WebView web;
@@ -211,6 +211,7 @@ public class MainActivity extends Activity {
             fileCallback = null;
             return;
         }
+        if (req == GOOGLE) { respostaClassica(data); return; }
         if (req == SAVE_FILE) {
             String text = pendingSave; pendingSave = null;
             boolean ok = false;
@@ -245,6 +246,7 @@ public class MainActivity extends Activity {
     /** Login com Google pela janela nativa (Credential Manager). Devolve o idToken para as telas, que entram no Firebase com ele. */
     void googleSignIn(String webClientId) {
         runOnUiThread(() -> {
+            if (loginErro != null) { loginClassico(webClientId, loginErro); return; }   // a primeira janela já falhou nesta sessão
             try {
                 androidx.credentials.CredentialManager cm = androidx.credentials.CredentialManager.create(this);
                 com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption opt =
@@ -265,11 +267,38 @@ public class MainActivity extends Activity {
                     }
                     @Override public void onError(androidx.credentials.exceptions.GetCredentialException e) {
                         boolean cancel = e instanceof androidx.credentials.exceptions.GetCredentialCancellationException;
-                        googleResult(null, cancel ? "cancelado: " + e.getMessage() : (e.getType() + ": " + e.getMessage()));
+                        String m = e.getType() + ": " + e.getMessage();
+                        // "cancelado" pode ter sido a pessoa: só troca de janela na próxima tentativa
+                        if (cancel) { loginErro = m; googleResult(null, "cancelado: " + e.getMessage()); } else loginClassico(webClientId, m);
                     }
                 });
-            } catch (Throwable e) { googleResult(null, e.toString()); }
+            } catch (Throwable e) { loginClassico(webClientId, e.toString()); }
         });
+    }
+    private String loginErro;                       // por que a primeira janela falhou
+    /** Segundo caminho: a janela clássica do Google Play Services. A resposta chega em onActivityResult. */
+    @SuppressWarnings("deprecation")
+    private void loginClassico(String webClientId, String motivo) {
+        loginErro = motivo;
+        try {
+            com.google.android.gms.auth.api.signin.GoogleSignInClient g = com.google.android.gms.auth.api.signin.GoogleSignIn.getClient(this,
+                    new com.google.android.gms.auth.api.signin.GoogleSignInOptions.Builder(com.google.android.gms.auth.api.signin.GoogleSignInOptions.DEFAULT_SIGN_IN)
+                            .requestIdToken(webClientId).requestEmail().build());
+            // sai antes, para sempre perguntar qual conta usar
+            g.signOut().addOnCompleteListener(this, t -> {
+                try { startActivityForResult(g.getSignInIntent(), GOOGLE); } catch (Throwable e) { googleResult(null, motivo + " | " + e); }
+            });
+        } catch (Throwable e) { googleResult(null, motivo + " | " + e); }
+    }
+    @SuppressWarnings("deprecation")
+    private void respostaClassica(Intent data) {
+        try {
+            String token = com.google.android.gms.auth.api.signin.GoogleSignIn.getSignedInAccountFromIntent(data)
+                    .getResult(com.google.android.gms.common.api.ApiException.class).getIdToken();
+            googleResult(token, token == null ? "google sem token | " + loginErro : null);
+        } catch (com.google.android.gms.common.api.ApiException e) {
+            googleResult(null, (e.getStatusCode() == 12501 ? "cancelado: " : "") + "google " + e.getStatusCode() + " | " + loginErro);
+        } catch (Throwable e) { googleResult(null, e + " | " + loginErro); }
     }
     private void googleResult(String token, String err) {
         js("window.onGoogleToken && onGoogleToken(" + (token == null ? "null" : JSONObject.quote(token)) + ", " + (err == null ? "null" : JSONObject.quote(err)) + ")");

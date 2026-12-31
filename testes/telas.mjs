@@ -34,7 +34,7 @@ const doc = (c, id) => pg.evaluate(([c, id]) => id ? globalThis.__docs[c]?.[id] 
 
 await pg.goto(url);
 // login recusado: o motivo aparece, nunca em silêncio
-for (const [err, re] of [['cancelado', /fechou a janela/], ['cancelado: [16] Account reauth failed', /Detalhe: \[16\]/], ['x.TYPE_NO_CREDENTIAL: x', /não encontrou uma conta/], ['outro erro', /Não deu para entrar: outro erro/]]) {
+for (const [err, re] of [['cancelado', /fechou a janela/], ['cancelado: [16] Account reauth failed', /Detalhe: \[16\]/], ['x.TYPE_NO_CREDENTIAL: x', /não encontrou uma conta/], ['google 10 | x', /SHA-1/], ['google 12500 | x', /recusou o login/], ['outro erro', /Não deu para entrar: outro erro/]]) {
   await pg.evaluate(m => { Android.__login ??= Android.googleSignIn; Android.googleSignIn = () => setTimeout(() => onGoogleToken(null, m), 5); document.querySelector('#loginMsg').textContent = ''; }, err);
   await pg.click('[data-a=entrar]'); await pg.waitForFunction(() => document.querySelector('#loginMsg').textContent); assert.match(await pg.textContent('#loginMsg'), re);
 }

@@ -501,6 +501,9 @@ $('#folha').addEventListener('cancel', e => { e.preventDefault(); if (!folha?.tr
 function erroLogin(m = '') {
   const det = m.replace(/^cancelado:?\s*/, '');
   if (/^cancelado/.test(m)) return 'O Google fechou a janela sem concluir o login. Se não foi você que cancelou, tente de novo.' + (det ? ` Detalhe: ${det}` : '');
+  if (/^google 10\b/.test(m)) return `O Google não reconheceu a assinatura do app. Falta cadastrar a SHA-1 no Firebase. Detalhe: ${m}`;
+  if (/^google 7\b/.test(m)) return 'Sem conexão com o Google. Confira a internet e tente de novo.';
+  if (/^google/.test(m)) return 'O Google recusou o login. Detalhe: ' + m;
   if (/NO_CREDENTIAL/.test(m)) return 'O Google não encontrou uma conta neste celular. Confira em Configurações, Contas, e tente de novo.';
   if (/PROVIDER_CONFIGURATION/.test(m)) return 'Atualize o Google Play Services na Play Store e tente de novo.';
   return 'Não deu para entrar: ' + m;
