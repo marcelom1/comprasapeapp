@@ -39,11 +39,11 @@ function tarefa(id, t) { if (t) tarefas.set(id, { ...tarefas.get(id), ...t }); e
 function mostrarTrabalho() {
   const l = [...tarefas.values()], conta = l.filter(t => t.total), f = conta.reduce((s, t) => s + t.feitos, 0), n = conta.reduce((s, t) => s + t.total, 0);
   const e = $('#trabalho'), texto = l.some(t => t.fase === 'lendo') ? 'Lendo a foto' : n ? `Preços, ${f} de ${n}` : l.length ? 'Buscando preços' : '';
-  e.hidden = !texto; $('#situacao').hidden = !!texto; if (e.dataset.t !== texto) { e.dataset.t = texto; e.innerHTML = gira + esc(texto); }
+  e.hidden = !texto; $('#situacao').hidden = !!texto; if (e.dataset.t !== texto) { e.dataset.t = texto; e.innerHTML = gira + esc(texto); window.Android?.trabalho?.(texto); }
 }
 
 // ================= avisos e perguntas =================
-function avisar(t) { const e = $('#aviso'); e.textContent = t; e.hidden = false; subirAviso(); clearTimeout(avisar.t); avisar.t = setTimeout(() => e.hidden = true, 4500); }
+function avisar(t) { if (document.hidden) window.Android?.notificar?.(t); const e = $('#aviso'); e.textContent = t; e.hidden = false; subirAviso(); clearTimeout(avisar.t); avisar.t = setTimeout(() => e.hidden = true, 4500); }
 /** Uma folha aberta cobre o resto da página: o aviso precisa subir para a camada dela, de novo a cada folha que abre. */
 function subirAviso() { const e = $('#aviso'); if (e.hidden || !e.showPopover) return; try { if (e.matches(':popover-open')) e.hidePopover(); e.showPopover(); } catch { } }
 function perguntar(titulo, corpo, ok) {
@@ -114,8 +114,9 @@ const emCurso = new Set(), semResposta = new Map(), dorme = ms => new Promise(ok
 const naFila = id => fila.some(x => x.id === id) || [...emCurso].some(x => x.id === id);
 const guardarFila = () => { const l = [...emCurso, ...fila].map(x => [x.id, !!x.google]); local.por('fila', l.length ? JSON.stringify({ em: hoje(), l }) : ''); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) saiu = Date.now(); });
-/** Fora da tela o Android corta a internet do app em poucos segundos: melhor esperar do que falhar item por item. */
-async function aVista() { while (document.hidden || navigator.onLine === false) await dorme(700); }
+/** Do app 1.0.8 em diante a busca continua fora da tela. Antes dele o Android corta a internet em poucos segundos: melhor esperar do que falhar item por item. */
+const segue = () => !!window.Android?.ativo?.(), parado = () => document.hidden && !segue() || navigator.onLine === false;
+async function aVista() { while (parado()) await dorme(700); }
 /** lista: [{ id, google }]. google = pode gastar o Google Shopping com este item. */
 function enfileirar(lista) {
   for (const x of lista) {
@@ -134,7 +135,7 @@ async function correrFila() {
         if (S.dados.itens[x.id]) { const sem = P.fontesProntas(chaves(), { diretas: diretas() }).filter(f => f !== 'google'); if ((await atualizarItem(x.id, false, x.google ? undefined : sem)).achou) conta.achou++; }
         seguidas = 0; conta.feitos++;
       } catch (e) {
-        if (saiu >= comecou || document.hidden || navigator.onLine === false) fila.push(x);       // a culpa não foi da loja: não conta como tentativa
+        if (saiu >= comecou && !segue() || parado()) fila.push(x);       // a culpa não foi da loja: não conta como tentativa
         else {
           seguidas++; if (++x.vez < 3 && seguidas < 10) { fila.push(x); pausa = Math.min(12000, 2500 * seguidas); } else { semResposta.set(x.id, e.message); conta.feitos++; }
         }

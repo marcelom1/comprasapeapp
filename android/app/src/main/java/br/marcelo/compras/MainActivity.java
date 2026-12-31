@@ -76,6 +76,11 @@ public class MainActivity extends Activity {
 
     private boolean night;
     private long pausedAt = 0;
+    private volatile boolean aberto;
+    @Override
+    protected void onStop() { super.onStop(); aberto = false; }
+    @Override
+    protected void onDestroy() { TrabalhoService.parar(this); super.onDestroy(); }
     @Override
     protected void onPause() { super.onPause(); pausedAt = System.currentTimeMillis(); }
 
@@ -188,8 +193,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        aberto = true; TrabalhoService.limparResultado(this);
         // mais de 30 min em segundo plano: recarrega para pegar a versão nova das telas
-        if (pageReady && pausedAt > 0 && System.currentTimeMillis() - pausedAt > 30 * 60_000L) { load(BASE); return; }
+        if (pageReady && !TrabalhoService.trabalhando() && pausedAt > 0 && System.currentTimeMillis() - pausedAt > 30 * 60_000L) { load(BASE); return; }
         if (pageReady) web.evaluateJavascript("window.onAndroidResume && onAndroidResume()", null);
     }
 
@@ -418,6 +424,15 @@ public class MainActivity extends Activity {
         js("window.onHttp && onHttp(" + JSONObject.quote(id) + ", " + status + ", " + JSONObject.quote(texto) + ")");
     }
 
+    /** Android 13 em diante: pergunta uma vez. Sem a permissão a busca continua do mesmo jeito, só não aparece a notificação. */
+    private void pedirNotificacao() {
+        if (Build.VERSION.SDK_INT < 33 || !aberto || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        android.content.SharedPreferences pr = getSharedPreferences("app", MODE_PRIVATE);
+        if (pr.getBoolean("notif", false)) return;
+        pr.edit().putBoolean("notif", true).apply();
+        requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 5);
+    }
+
     /** Funções que a página chama via window.Android */
     class Bridge {
         @JavascriptInterface public void ready() {
@@ -432,6 +447,14 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void imagem(String id, String url) { pool.execute(() -> MainActivity.this.imagem(id, url)); }
         /** Endereços que esta versão aceita em http(), para as telas não pedirem loja que ela ainda não conhece. */
         @JavascriptInterface public String lojas() { return android.text.TextUtils.join(",", LOJAS); }
+        /** O que a página está fazendo ("Preços, 2 de 9"); vazio quando termina. Enquanto houver texto, o app continua fora da tela. */
+        @JavascriptInterface public void trabalho(String texto) {
+            ui.post(() -> { if (!texto.isEmpty()) pedirNotificacao(); TrabalhoService.andamento(MainActivity.this, texto); });
+        }
+        /** O Android aceitou manter o app trabalhando? Ele pode recusar, e aí a página espera voltar para a tela. */
+        @JavascriptInterface public boolean ativo() { return TrabalhoService.trabalhando(); }
+        /** Resultado para mostrar em notificação. Com o app na tela não faz nada: a página já avisou. */
+        @JavascriptInterface public void notificar(String texto) { if (!aberto) ui.post(() -> TrabalhoService.resultado(MainActivity.this, texto)); }
         @JavascriptInterface public String compartilhado() { String t = recebido; recebido = null; return t == null ? "" : t; }
         @JavascriptInterface public void saveFile(String name, String text) { MainActivity.this.saveFile(name, text); }
         @JavascriptInterface public void googleSignIn(String webClientId) { MainActivity.this.googleSignIn(webClientId); }
