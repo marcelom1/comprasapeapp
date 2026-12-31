@@ -196,7 +196,7 @@ const melhoresHtml = () => filtro.status === 'falta' && itens().some(i => !compr
 /** Todas as indicações da IA em um lugar só. */
 function abrirEscolhas() {
   const cartao = i => { const e = i.escolhas || i.opiniao, x = i.escolhas ? e.lista[i.melhor?.e] || e.lista[0] : e.lista[0], v = i.escolhas ? unitario(i) : null;
-    return `<article class="escolha"><button class="item" data-a="abrirEscolha" data-id="${esc(i.id)}">${mini(i)}<span><span class="nome">${esc(i.nome)}</span><span class="det">${esc(x.nome)}</span>${i.escolhas && i.melhor?.loja ? `<span class="det">${esc(i.melhor.loja)}</span>` : ''}</span><span class="preco num">${v != null ? preco(v) : ''}</span></button><p>${esc(x.porque)}</p></article>`; };
+    return `<article class="escolha"><button class="item" data-a="abrirEscolha" data-id="${esc(i.id)}">${mini(i)}<span><span class="nome">${esc(i.nome)}${i.qtd > 1 ? ` (${i.qtd})` : ''}</span><span class="det">${esc(x.nome)}</span>${i.escolhas && i.melhor?.loja ? `<span class="det">${esc(i.melhor.loja)}</span>` : ''}</span><span class="preco num">${v != null ? valores(i) : ''}</span></button><p>${esc(x.porque)}</p></article>`; };
   const corpo = () => {
     const l = comMelhor(), com = l.filter(i => i.escolhas), sem = l.filter(i => !i.escolhas), f = naFilaIA(), ruins = [...erroIA].filter(([id]) => S.dados.itens[id]);
     return `${f ? `<div class="faixa"><p role="status">${gira}A IA está analisando. ${f === 1 ? 'Falta 1 item' : `Faltam ${f} itens`}.</p><p class="nota">Pode sair desta tela: os resultados vão aparecendo aqui.</p><button class="peq" data-a="pararIA">Parar</button></div>` : ''}
@@ -394,11 +394,16 @@ function abrirBasico() {
   };
 }
 const mini = i => imgBoa(i.mini || i.modelo?.img) ? `<img class="mini" src="${esc(i.mini || i.modelo.img)}" alt="" referrerpolicy="no-referrer">` : `<span class="mini" aria-hidden="true">${esc((i.nome || '?')[0].toUpperCase())}</span>`;
+/** Total em destaque e, com mais de uma unidade, o valor de cada uma (ou de cada pacote) embaixo. */
+function valores(i) {
+  const u = unitario(i), n = P.vezes(i); if (u == null) return ''; if ((i.qtd || 1) < 2) return preco(u);
+  return `${preco(custo(i))}<small class="cada">${n < i.qtd ? `${n} ${n === 1 ? 'pacote' : 'pacotes'} de ${preco(u)}` : `${preco(u)} cada`}</small>`;
+}
 function linhaItem(i) {
   const v = tenho(i) ? null : comprado(i) ? gastoCom(i) || null : unitario(i), dif = !comprado(i) && i.anterior && i.melhor ? (i.melhor.preco - i.anterior) / i.anterior : 0;
   const det = naFila(i.id) ? [...emCurso, ...fila].some(x => x.id === i.id && x.ia) ? 'Na fila da análise' : 'Buscando o preço' : tenho(i) ? 'Já temos' : comprado(i) ? `Comprado${i.compradoEm ? ' em ' + dataBR(i.compradoEm) : ''}` : i.melhor ? i.escolhida?.loja || (i.escolhas ? 'Escolha da IA, ' : '') + i.melhor.loja : i.alvo ? 'Seu preço máximo' : semResposta.has(i.id) ? 'As lojas não responderam' : i.precoEm ? 'Nenhuma oferta encontrada' : 'Sem preço ainda';
   return `<button class="item ${comprado(i) ? 'feito' : ''}" data-a="abrir" data-id="${esc(i.id)}">${mini(i)}<span><span class="nome">${esc(i.nome)}${i.qtd > 1 ? ` (${i.qtd})` : ''}</span><span class="det">${esc(det)}</span></span>
-    <span class="preco num">${v != null ? preco(v) : ''}${Math.abs(dif) >= .01 ? `<small class="${dif < 0 ? 'desceu' : 'subiu'}">${dif < 0 ? 'caiu' : 'subiu'} ${Math.round(Math.abs(dif) * 100)}%</small>` : ''}</span></button>`;
+    <span class="preco num">${v == null ? '' : comprado(i) ? preco(v) : valores(i)}${Math.abs(dif) >= .01 ? `<small class="${dif < 0 ? 'desceu' : 'subiu'}">${dif < 0 ? 'caiu' : 'subiu'} ${Math.round(Math.abs(dif) * 100)}%</small>` : ''}</span></button>`;
 }
 function telaLista() {
   const el = $('#t-lista'), ops = { comodo: comodos, tipo: tipos, etapa: () => ETAPAS }[filtro.por](), campo = i => filtro.por === 'etapa' ? etapaDe(i) : i[filtro.por];
