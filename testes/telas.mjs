@@ -172,6 +172,15 @@ await pg.click('[data-a=verSug]'); await pg.locator('[data-a=aprovarCom]').first
   await pg.evaluate(async id => { const fb = await import('/vendor/firebase.js'); await fb.setDoc(fb.doc(0, 'itens', id), { precoEm: '2020-01-01' }, { merge: true }); window.__http = []; }, (await um('Copos'))[0]);
   await pg.click('#nav [data-t=ajustes]'); await pg.click('#t-ajustes [data-a=todos]'); await pg.waitForFunction(() => /Preços atualizados: \d+ de \d+ itens com oferta/.test(document.querySelector('#aviso').textContent)); assert.notEqual((await um('Copos'))[1].precoEm, '2020-01-01');
   { const g = await pg.evaluate(() => window.__http.filter(u => u.includes('serpapi')).map(u => new URL(u).searchParams.get('q'))); assert.ok(g.length > 0 && !g.includes('Copos')); }
+  // lojas fora do ar: tenta de novo, e o motivo fica na Lista; com o app fora da tela, espera em vez de falhar; e o que faltava continua ao abrir
+  {
+    const total = Object.values(await doc('itens')).filter(i => i.status === 'falta').length; await pg.waitForFunction(() => document.querySelector('#trabalho').hidden);
+    await pg.evaluate(() => { window.__volta = Android.http; window.__pagina = Android.pagina; window.__n = 0; Android.http = id => { window.__n++; setTimeout(() => onHttp(id, 0, ''), 1); }; window.__st = window.setTimeout; window.setTimeout = (f, ms, ...a) => window.__st(f, ms >= 2500 && ms <= 12000 ? 5 : ms, ...a); });
+    await pg.click('#t-ajustes [data-a=todos]'); await pg.click('#nav [data-t=lista]'); await pg.waitForFunction(() => /sem resposta das lojas/.test(document.querySelector('#lst .faixa')?.textContent)); assert.match(await pg.textContent('#lst .faixa'), /não respondeu/); await foto1('-semresposta');
+    await pg.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); Android.http = window.__volta; window.__http = []; }); await pg.click('[data-a=tentarFila]'); await pg.waitForTimeout(400);
+    assert.equal(await pg.evaluate(() => window.__http.length), 0, 'fora da tela, espera'); assert.match(await pg.textContent('#lst'), /Buscando o preço/); assert.equal(JSON.parse(await pg.evaluate(() => localStorage.getItem('compras-fila'))).l.length, total);
+    await pg.evaluate(() => { delete document.hidden; window.setTimeout = window.__st; }); await pg.waitForFunction(() => document.querySelector('#trabalho').hidden && !/não responderam|Buscando o preço/.test(document.querySelector('#lst').textContent)); assert.equal(await pg.evaluate(() => localStorage.getItem('compras-fila')), null);
+  }
   // Ajustes continua salvando cômodos sem apagar o plano
   await pg.click('#nav [data-t=ajustes]'); await pg.locator('[data-a=salvarGeral]').first().click(); await ate(() => globalThis.__docs.config.geral.comodos?.length && globalThis.__docs.config.geral.plano?.guardado === 300, 'plano continua');
   await pg.evaluate(async () => { const fb = await import('/vendor/firebase.js'); for (const [id, i] of Object.entries(globalThis.__docs.itens)) if (['Fogão 4 bocas', 'Copos', 'Tábua de corte'].includes(i.nome)) await fb.deleteDoc(fb.doc(0, 'itens', id)); });

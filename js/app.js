@@ -108,37 +108,64 @@ async function buscarItem(id, segunda, fontes) {
   if (g.ponto) S.salvar('historico', id, { pontos: { [hoje()]: g.ponto } });
   return { ...res, achou: g.oferta.lista.length };
 }
-/** Primeira busca dos itens que entraram sem preço (lista básica, ou app fechado no meio), dois por vez. Sem o Google Shopping, para não gastar o limite: ele entra com o robô. */
-async function buscarSemPreco() {
-  const fontes = P.fontesProntas(chaves(), { diretas: diretas() }).filter(f => f !== 'google');
-  if (S.demo || tarefas.has('novos') || !fontes.length) return;
-  const fila = itens().filter(i => !comprado(i) && !i.precoEm && !tarefas.has(i.id) && i.por === S.quem()).map(i => i.id), total = fila.length; if (!total) return;
-  let feitos = 0, falhas = 0, achou = 0; tarefa('novos', { feitos, total });
+// ---- fila de buscas: uma só, dois itens por vez. Espera o app voltar para a tela, tenta de novo quando as lojas falham e continua depois de fechar ----
+let fila = [], correndo = null, conta = { feitos: 0, total: 0, achou: 0 }, saiu = 0;
+const emCurso = new Set(), semResposta = new Map(), dorme = ms => new Promise(ok => setTimeout(ok, ms));
+const naFila = id => fila.some(x => x.id === id) || [...emCurso].some(x => x.id === id);
+const guardarFila = () => { const l = [...emCurso, ...fila].map(x => [x.id, !!x.google]); local.por('fila', l.length ? JSON.stringify({ em: hoje(), l }) : ''); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) saiu = Date.now(); });
+/** Fora da tela o Android corta a internet do app em poucos segundos: melhor esperar do que falhar item por item. */
+async function aVista() { while (document.hidden || navigator.onLine === false) await dorme(700); }
+/** lista: [{ id, google }]. google = pode gastar o Google Shopping com este item. */
+function enfileirar(lista) {
+  for (const x of lista) {
+    semResposta.delete(x.id); const ja = fila.find(y => y.id === x.id) || [...emCurso].find(y => y.id === x.id);
+    if (ja) ja.google ||= x.google; else { fila.push({ ...x, vez: 0 }); conta.total++; }
+  }
+  if (!fila.length) return;
+  guardarFila(); tarefa('todos', { feitos: conta.feitos, total: conta.total }); correndo ||= correrFila();
+}
+async function correrFila() {
+  let seguidas = 0;
   const leva = async () => {
-    for (let id; falhas < 3 && (id = fila.shift());) {
-      if (S.dados.itens[id] && !tarefas.has(id)) try { if ((await atualizarItem(id, false, fontes)).achou) achou++; falhas = 0; } catch { falhas++; }
-      tarefa('novos', { feitos: ++feitos });
+    for (let x; (x = fila.shift());) {
+      emCurso.add(x); await aVista(); const comecou = Date.now(); let pausa = 0;
+      try {
+        if (S.dados.itens[x.id]) { const sem = P.fontesProntas(chaves(), { diretas: diretas() }).filter(f => f !== 'google'); if ((await atualizarItem(x.id, false, x.google ? undefined : sem)).achou) conta.achou++; }
+        seguidas = 0; conta.feitos++;
+      } catch (e) {
+        if (saiu >= comecou || document.hidden || navigator.onLine === false) fila.push(x);       // a culpa não foi da loja: não conta como tentativa
+        else {
+          seguidas++; if (++x.vez < 3 && seguidas < 10) { fila.push(x); pausa = Math.min(12000, 2500 * seguidas); } else { semResposta.set(x.id, e.message); conta.feitos++; }
+        }
+      }
+      emCurso.delete(x); guardarFila(); tarefa('todos', { feitos: conta.feitos, total: conta.total }); if (pausa) await dorme(pausa);
     }
   };
-  await Promise.all([leva(), leva()]); tarefa('novos', null);
-  avisar(falhas > 2 ? 'As lojas não responderam agora. O app tenta de novo na próxima vez que abrir.' : `Preços prontos: ${achou} de ${total} ${total === 1 ? 'item' : 'itens'} com oferta.`);
+  await Promise.all([leva(), leva()]);
+  const { achou, total } = conta, n = semResposta.size; conta = { feitos: 0, total: 0, achou: 0 }; correndo = null; tarefa('todos', null);
+  avisar(`Preços atualizados: ${achou} de ${total} ${total === 1 ? 'item' : 'itens'} com oferta.${n ? ` ${n} sem resposta das lojas. Veja o motivo na Lista.` : ''}`);
 }
-async function atualizarTodos(botao) {
-  if (tarefas.has('todos')) return;
-  // todos mesmo: os que estão fora da atualização semanal também, só que sem gastar o Google Shopping com eles
-  const l = itens().filter(i => !comprado(i)), fila = [...l], sem = P.fontesProntas(chaves(), { diretas: diretas() }).filter(f => f !== 'google'); if (!l.length) return avisar('Não há itens por comprar.');
-  let n = 0, falhas = 0, achou = 0, erro = null; tarefa('todos', { feitos: 0, total: l.length });
-  await comEspera(botao, 'Buscando', async mostra => {
-    const leva = async () => {
-      for (let i; !erro && (i = fila.shift());) {
-        try { if (S.dados.itens[i.id] && (await atualizarItem(i.id, false, P.buscaPreco(i) ? undefined : sem)).achou) achou++; } catch (e) { if (++falhas === 3 && falhas > n) erro = e; }
-        mostra(`${++n} de ${l.length}`); tarefa('todos', { feitos: n });
-      }
-    };
-    await Promise.all([leva(), leva()]); if (erro) throw erro;
-    avisar(`Preços atualizados: ${achou} de ${l.length} ${l.length === 1 ? 'item' : 'itens'} com oferta.${falhas ? ` ${falhas} sem resposta das lojas.` : ''}`);
-  });
-  tarefa('todos', null);
+function faixaSemResposta() {
+  const l = [...semResposta].filter(([id]) => S.dados.itens[id] && !comprado(S.dados.itens[id])); if (!l.length || correndo) return '';
+  return `<div class="faixa" style="margin-top:16px"><p>${l.length === 1 ? '1 item ficou' : `${l.length} itens ficaram`} sem resposta das lojas.</p><p class="nota">${esc(l[0][1])}</p><button class="peq" data-a="tentarFila">Tentar de novo</button></div>`;
+}
+/** Primeira busca dos itens que entraram sem preço (lista básica). Sem o Google Shopping, para não gastar o limite: ele entra com o robô. */
+function buscarSemPreco() {
+  if (S.demo || !P.fontesProntas(chaves(), { diretas: diretas() }).some(f => f !== 'google')) return;
+  enfileirar(itens().filter(i => !comprado(i) && !i.precoEm && !tarefas.has(i.id) && i.por === S.quem()).map(i => ({ id: i.id, google: false })));
+}
+/** Todos mesmo: os que estão fora da atualização semanal também, só que sem gastar o Google Shopping com eles. */
+function atualizarTodos() {
+  if (S.demo) return avisar('Na demonstração os preços são inventados. Entre com sua conta para buscar de verdade.');
+  if (!podeBuscar()) return avisar(window.Android ? 'Atualize o app em Ajustes, ou cadastre as chaves das lojas.' : 'A busca de preços funciona no app Android.');
+  const l = itens().filter(i => !comprado(i)); if (!l.length) return avisar('Não há itens por comprar.');
+  avisar('Buscando os preços. Pode continuar usando o app.'); enfileirar(l.map(i => ({ id: i.id, google: P.buscaPreco(i) })));
+}
+/** O app fechou no meio da fila: continua do que faltava, se foi hoje. */
+function retomarFila() {
+  let g = null; try { g = JSON.parse(local.ler('fila') || 'null'); } catch { }
+  if (g?.em === hoje() && podeBuscar()) enfileirar(g.l.filter(([id]) => S.dados.itens[id] && !comprado(S.dados.itens[id])).map(([id, google]) => ({ id, google }))); else local.por('fila', '');
 }
 
 // ================= imagens =================
@@ -306,7 +333,7 @@ function abrirBasico() {
 const mini = i => imgBoa(i.mini) ? `<img class="mini" src="${esc(i.mini)}" alt="">` : `<span class="mini" aria-hidden="true">${esc((i.nome || '?')[0].toUpperCase())}</span>`;
 function linhaItem(i) {
   const v = tenho(i) ? null : comprado(i) ? gastoCom(i) || null : unitario(i), dif = !comprado(i) && i.anterior && i.melhor ? (i.melhor.preco - i.anterior) / i.anterior : 0;
-  const det = tenho(i) ? 'Já temos' : comprado(i) ? `Comprado${i.compradoEm ? ' em ' + dataBR(i.compradoEm) : ''}` : i.melhor ? i.escolhida?.loja || i.melhor.loja : i.alvo ? 'Seu preço máximo' : i.precoEm ? 'Nenhuma oferta encontrada' : 'Sem preço ainda';
+  const det = naFila(i.id) ? 'Buscando o preço' : tenho(i) ? 'Já temos' : comprado(i) ? `Comprado${i.compradoEm ? ' em ' + dataBR(i.compradoEm) : ''}` : i.melhor ? i.escolhida?.loja || i.melhor.loja : i.alvo ? 'Seu preço máximo' : semResposta.has(i.id) ? 'As lojas não responderam' : i.precoEm ? 'Nenhuma oferta encontrada' : 'Sem preço ainda';
   return `<button class="item ${comprado(i) ? 'feito' : ''}" data-a="abrir" data-id="${esc(i.id)}">${mini(i)}<span><span class="nome">${esc(i.nome)}${i.qtd > 1 ? ` (${i.qtd})` : ''}</span><span class="det">${esc(det)}</span></span>
     <span class="preco num">${v != null ? preco(v) : ''}${Math.abs(dif) >= .01 ? `<small class="${dif < 0 ? 'desceu' : 'subiu'}">${dif < 0 ? 'caiu' : 'subiu'} ${Math.round(Math.abs(dif) * 100)}%</small>` : ''}</span></button>`;
 }
@@ -319,7 +346,7 @@ function telaLista() {
   const q = P.semAcento(filtro.busca);
   const l = itens().filter(i => (filtro.status === 'comprado') === comprado(i) && (!filtro.valor || campo(i) === filtro.valor) && (!q || P.semAcento([i.nome, i.obs, i.termo].join(' ')).includes(q)));
   const grupos = [...ops.map(o => [o.nome, l.filter(i => campo(i) === o.id)]), ['Sem lugar', l.filter(i => !ops.some(o => o.id === campo(i)))]].filter(g => g[1].length);
-  $('#lst').innerHTML = (filtro.busca ? '' : faixaRepetidos()) + (grupos.map(([n, g]) => { const s = g.reduce((a, i) => a + (comprado(i) ? gastoCom(i) : porComprar([i])), 0); return `<section class="grupo"><header><h2>${esc(n)}</h2><span class="num">${s ? reais(s) : ''}</span></header>${g.map(linhaItem).join('')}</section>`; }).join('') + (l.length ? `<div class="linha" style="margin-top:20px"><button data-a="basico">Ver a lista básica</button><button data-a="repetidos">Procurar repetidos</button>${filtro.status === 'falta' ? `<a class="botao" data-zap href="https://wa.me/?text=${encodeURIComponent(textoLista(grupos))}" target="_blank" rel="noopener noreferrer">Mandar no WhatsApp</a>` : ''}</div>${filtro.status === 'falta' ? '<p class="nota" style="margin-top:8px">Vai a lista que está na tela, sem preços.</p>' : ''}` : '')
+  $('#lst').innerHTML = (filtro.busca ? '' : faixaSemResposta() + faixaRepetidos()) + (grupos.map(([n, g]) => { const s = g.reduce((a, i) => a + (comprado(i) ? gastoCom(i) : porComprar([i])), 0); return `<section class="grupo"><header><h2>${esc(n)}</h2><span class="num">${s ? reais(s) : ''}</span></header>${g.map(linhaItem).join('')}</section>`; }).join('') + (l.length ? `<div class="linha" style="margin-top:20px"><button data-a="basico">Ver a lista básica</button><button data-a="repetidos">Procurar repetidos</button>${filtro.status === 'falta' ? `<a class="botao" data-zap href="https://wa.me/?text=${encodeURIComponent(textoLista(grupos))}" target="_blank" rel="noopener noreferrer">Mandar no WhatsApp</a>` : ''}</div>${filtro.status === 'falta' ? '<p class="nota" style="margin-top:8px">Vai a lista que está na tela, sem preços.</p>' : ''}` : '')
     || `<div class="vazio"><p>${filtro.busca ? `Nada com “${esc(filtro.busca)}”.` : filtro.status === 'comprado' ? 'Nada resolvido aqui ainda. Abra um item e toque em Comprei ou em Já temos.' : 'Nada para comprar aqui.'}</p><div class="linha"><button data-a="novo">Adicionar item</button><button data-a="basico">Ver a lista básica</button></div></div>`);
 }
 
@@ -382,7 +409,7 @@ function retomar() {
   for (const a of Object.values(S.dados.analises)) if (a.por === S.quem()) {
     if (a.estado === 'lendo' && chaveIA()) lerFoto(a.id); else if (a.estado === 'pronta') buscarSugestoes(a.id);
   }
-  buscarSemPreco();
+  retomarFila(); buscarSemPreco();
 }
 /** Busca parecidos para cada item da foto, dois por vez. Poupa o Google Shopping: só usa se as outras acharem pouco ou se o modelo exato for conhecido. */
 async function buscarSugestoes(analise) {
@@ -708,7 +735,7 @@ const ACOES = {
   link: b => pedirLink(b.dataset.id),
   abrir: b => { ordem = naTela(); abrirItem(b.dataset.id); }, vizinho: b => { const v = b.dataset.v; abrirItem(b.dataset.id); $(`#folha [data-v=${v}]:not(:disabled)`)?.focus({ preventScroll: true }); }, editar: b => abrirForm(b.dataset.id), todas: () => folha.todas(),
   buscar: b => comEspera(b, 'Buscando nas lojas', async () => { const r = await atualizarItem(b.dataset.id, true); avisar(r.achou ? `${r.achou} ofertas encontradas.` : 'Nada encontrado. Tente mudar o que procurar, em Editar.'); }),
-  todos: b => atualizarTodos(b),
+  todos: () => atualizarTodos(), tentarFila: () => enfileirar([...semResposta.keys()].filter(id => S.dados.itens[id]).map(id => ({ id, google: false }))),
   comprei: async b => { const i = S.dados.itens[b.dataset.id], v = unitario(i); const r = await perguntar('Quanto você pagou?', `<label>Valor total${i.qtd > 1 ? ` das ${i.qtd} unidades` : ''}<input name="v" inputmode="decimal" value="${v ? custo(i).toFixed(2).replace('.', ',') : ''}"></label>`, 'Comprei'); if (r) { S.salvar('itens', i.id, { status: 'comprado', pago: P.numero(r.v), compradoEm: hoje() }); avisar(`${i.nome} comprado.`); } },
   desfazer: b => S.salvar('itens', b.dataset.id, { status: 'falta', pago: null, compradoEm: null }),
   escolher: async b => { const i = S.dados.itens[b.dataset.id], alvo = { fonte: b.dataset.f, id: b.dataset.o }; if (P.mesma(alvo, i.escolhida)) { S.salvar('itens', i.id, { escolhida: null, ...(alvo.fonte === 'link' ? { links: (i.links || []).filter(x => x !== alvo.id) } : {}) }); return; } const o = (await S.ler('ofertas', i.id))?.lista.find(x => P.mesma(x, alvo)); if (o) { S.salvar('itens', i.id, { escolhida: { ...resumoOferta(o, o.em || hoje()), id: o.id, img: o.img || null } }); avisar('O robô vai acompanhar o preço desta oferta.'); } },
@@ -720,7 +747,7 @@ const ACOES = {
   tirarRepetido: async b => { const i = S.dados.itens[b.dataset.id]; if (!i || !await perguntar('Tirar este item da lista?', `<p>${esc(i.nome)} e o histórico de preços dele somem. Não dá para desfazer.</p>`, 'Tirar')) return; apagarDeVez(i.id); avisar(`${i.nome} saiu da lista.`); folha?.redesenha?.(); },
   manterRepetidos: b => { const novos = paresDe(b.dataset.ids.split(' ')), vivos = p => p.split('+').every(id => S.dados.itens[id]); S.salvar('config', 'geral', { mantidos: [...new Set([...(geral().mantidos || []).filter(vivos), ...novos])] }); folha?.redesenha?.(); },
   foto: b => novaFoto(!!b.dataset.c), lerDeNovo: b => { if (!chaveIA()) { fecharFolha(); ir('ajustes'); return avisar('Cadastre a chave do Gemini para a IA ler a foto.'); } lerFoto(b.dataset.id); }, buscarSug: b => buscarSugestoes(b.dataset.id),
-  verTrabalho: () => { const [id] = [...tarefas.keys()]; if (!id) return; if (S.dados.itens[id]) abrirItem(id); else { fecharFolha(); ir({ todos: 'ajustes', novos: 'lista' }[id] || 'fotos'); } }, analise: b => abrirAnalise(b.dataset.id),
+  verTrabalho: () => { const [id] = [...tarefas.keys()]; if (!id) return; if (S.dados.itens[id]) abrirItem(id); else { fecharFolha(); ir(id === 'todos' ? 'lista' : 'fotos'); } }, analise: b => abrirAnalise(b.dataset.id),
   aprovar: b => aprovar(b.dataset.id), descartar: b => S.apagar('sugestoes', b.dataset.id),
   verSug: b => { const s = S.dados.sugestoes[b.dataset.id]; abrirFolha(s.nome, `<p class="nota">São parecidos com o da foto, não necessariamente o mesmo modelo.</p><div>${s.ofertas.map((o, k) => ofertaHtml(o).replace('</span></article>', `<button class="peq" data-a="aprovarCom" data-id="${esc(s.id)}" data-k="${k}">Pôr na lista com esta</button></span></article>`)).join('')}</div>`, { volta: s.analise }); },
   aprovarCom: b => { const s = S.dados.sugestoes[b.dataset.id], a = s.analise; aprovar(s.id, s.ofertas[+b.dataset.k]); abrirAnalise(a); },
