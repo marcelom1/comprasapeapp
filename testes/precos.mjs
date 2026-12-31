@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, fontesProntas, resumirErros } from '../js/precos.js';
-import { DIRETAS, acharLink, lerLink, lerPagina, ofertaVtex, robotsPermite } from '../js/lojas.js';
+import { DIRETAS, acharLink, lerLink, lerPagina, ofertaVtex, ondeProcurar, robotsPermite } from '../js/lojas.js';
 import { extrairJson } from '../js/ia.js';
 import { passar, abrirBanco, paraFs, deFs, semanaPar } from '../robo/robo.mjs';
 
@@ -137,10 +137,25 @@ test('loja direta: preço à vista, Pix, vendedor e link da própria loja', () =
 test('lojas diretas: só pergunta a loja de eletro sobre eletro, aceita 206 e encurta pedido comprido', async () => {
   const vistos = [], http = async ({ url }) => { const u = new URL(url); vistos.push(u); return { status: 206, texto: JSON.stringify(u.hostname.includes('americanas') && u.searchParams.get('ft').split(' ').length <= 3 ? [vtex()] : []) }; };
   const r = await buscarOfertas({ nome: 'Lixeira', termo: 'lixeira inox tramontina com pedal dourada' }, {}, { http, diretas: true });
-  assert.deepEqual([...new Set(vistos.map(u => u.hostname))].sort(), ['www.americanas.com.br', 'www.telhanorte.com.br']); assert.equal(r.ofertas[0].preco, 79, 'achou com o pedido encurtado');
-  vistos.length = 0; await buscarOfertas({ nome: 'Geladeira inox' }, {}, { http, diretas: true }); assert.equal(new Set(vistos.map(u => u.hostname)).size, 6);
+  assert.deepEqual([...new Set(vistos.map(u => u.hostname))].sort(), DIRETAS.filter(d => !d.so).map(d => d.host).sort()); assert.equal(r.ofertas[0].preco, 79, 'achou com o pedido encurtado');
+  vistos.length = 0; await buscarOfertas({ nome: 'Geladeira inox' }, {}, { http, diretas: true }); assert.equal(new Set(vistos.map(u => u.hostname)).size, 11, 'todas menos a de cama e banho');
+  vistos.length = 0; await buscarOfertas({ nome: 'Jogo de lençol queen' }, {}, { http, diretas: ['www.karsten.com.br', 'www.oster.com.br', 'www.outra.com.br'] }); assert.deepEqual([...new Set(vistos.map(u => u.hostname))], ['www.karsten.com.br'], 'só as que o app instalado aceita');
   const semDireta = await buscarOfertas({ nome: 'Geladeira' }, {}, { http }); assert.deepEqual(semDireta.ok, [], 'app antigo não tenta');
   assert.deepEqual(resumirErros({ brastemp: 'não respondeu', consul: 'não respondeu', ml: 'x' }), ['Brastemp e Consul: não respondeu', 'Mercado Livre: x']);
+});
+test('as lojas do app Android são as mesmas de lojas.js', async () => {
+  const j = await (await import('node:fs/promises')).readFile(new URL('../android/app/src/main/java/br/marcelo/compras/MainActivity.java', import.meta.url), 'utf8'), lista = /LOJAS = [^;]+;/.exec(j)[0];
+  for (const d of DIRETAS) assert.ok(lista.includes(`"${d.host}"`), d.host);
+});
+test('procurar também em: endereço com a busca pronta, conforme o produto', () => {
+  const n = t => ondeProcurar({ nome: t }).map(l => l.nome);
+  assert.deepEqual(n('Liquidificador'), ['Casa & Vídeo', 'Philco', 'Leroy Merlin']); assert.deepEqual(n('Mesa de jantar'), ['Casa & Vídeo', 'Tok&Stok', 'Leroy Merlin']); assert.deepEqual(ondeProcurar({}), []);
+  assert.equal(ondeProcurar({ nome: 'Sofá 2/3 lugares & chaise' })[1].url, 'https://www.tokstok.com.br/resultado-busca/sofa-2-3-lugares-chaise'); assert.equal(ondeProcurar({ nome: 'Sofá & chaise' })[0].url, 'https://www.casaevideo.com.br/s?q=Sof%C3%A1%20%26%20chaise');
+});
+test('peça de reposição não passa por produto', () => {
+  const o = (titulo, preco) => ({ fonte: 'obramax', id: titulo, titulo, preco, loja: 'L', link: 'https://l.com.br/x' });
+  assert.deepEqual(filtrar({ nome: 'Torneira' }, [o('Kit de Vedantes para Registro e Torneira NBR Censi', 11), o('Torneira de mesa cromada', 120)]).map(x => x.preco), [120]);
+  assert.deepEqual(filtrar({ nome: 'Geladeira' }, [o('Motoventilador Geladeira 220V', 109), o('Geladeira Electrolux 400L', 3200)]).map(x => x.preco), [3200]);
 });
 test('acha o link no texto compartilhado e recusa rede interna', () => {
   assert.equal(acharLink('Olha isso! http://www.loja.com.br/sofa?utm_source=app&cor=1#x'), 'https://www.loja.com.br/sofa?cor=1');

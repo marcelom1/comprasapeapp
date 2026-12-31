@@ -14,14 +14,15 @@ import { DIRETAS, ErroFonte, seguro, semAcento, buscarDireta, lerLink, acharLink
 export { semAcento, acharLink };
 
 export const FONTES = { ml: 'Mercado Livre', shopee: 'Shopee', google: 'Outras lojas', link: 'Link', ...Object.fromEntries(DIRETAS.map(d => [d.id, d.nome])) };
-export const listaDiretas = () => DIRETAS.map(d => d.nome).join(', ').replace(/, ([^,]*)$/, ' e $1');
+export const listaDiretas = (diretas = true) => quais(diretas).map(d => d.nome).join(', ').replace(/, ([^,]*)$/, ' e $1');
 export const ehDireta = f => DIRETAS.some(d => d.id === f);
 export const DIAS_VALIDADE = 21;           // oferta de uma fonte que não respondeu continua valendo por este tempo
 
 export const temChaves = c => fontesProntas(c).length > 0;
-/** diretas: true = quem chama consegue falar com as lojas que não pedem chave (o robô, e o app Android novo) */
+/** diretas: true = todas as lojas que não pedem chave (o robô); lista de endereços = só essas (o app, conforme a versão instalada) */
+const quais = d => d === true ? DIRETAS : DIRETAS.filter(x => (d || []).includes(x.host));
 export function fontesProntas(c = {}, { diretas = false } = {}) {
-  const r = diretas ? DIRETAS.map(d => d.id) : [];
+  const r = quais(diretas).map(d => d.id);
   if (c.mlId && c.mlSegredo) r.push('ml');
   if (c.shopeeId && c.shopeeSegredo) r.push('shopee');
   if (c.serpapi) r.push('google');
@@ -46,7 +47,7 @@ export function numero(v) {
 
 // ---------------- validação ----------------
 // Peças e acessórios que aparecem na busca de um produto ("capa para sofá", "borracha geladeira")
-const ACESSORIO = /\b(capas?|peliculas?|adesivos?|manual|refil|refis|pecas?|reposicao|borracha|gaxeta|resistencia|placa|controle|miniaturas?|brinquedos?|casinha|suportes?|kit reparo|conserto|conector|mangueira|filtro|puxador(?:es)?|parafusos?|rodizios?|rodinhas?|pes?|forro|protetor|organizador|projeto|motor|compressor|termostato)\b/g;
+const ACESSORIO = /\b(capas?|peliculas?|adesivos?|manual|refil|refis|pecas?|reposicao|borracha|gaxeta|resistencia|placa|controle|miniaturas?|brinquedos?|casinha|suportes?|kit reparo|conserto|conector|mangueira|filtro|puxador(?:es)?|parafusos?|rodizios?|rodinhas?|pes?|forro|protetor|organizador|projeto|motor|motoventilador|compressor|termostato|vedantes?|vedacao|reparo)\b/g;
 const USADO = /\b(usad[oa]s?|seminov[oa]s?|recondicionad[oa]s?|mostruario|avariad[oa]s?|avaria|defeito|sucata|aluguel)\b/;
 // Lojas de fora do Brasil que o Google às vezes mostra
 const FORA = /\b(aliexpress|alibaba|ebay|temu|banggood|wish|ubuy|dhgate|shein us|gearbest|tiendamia|desertcart|walmart|etsy)\b|amazon\.com(?!\.br)/i;

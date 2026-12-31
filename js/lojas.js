@@ -3,7 +3,8 @@
 //   pagina: true = endereço qualquer, escolhido pela pessoa. Em resposta 3xx, texto é o endereço para onde ela aponta.
 //
 // Só entram em DIRETAS lojas que respondem nesta busca pública (plataforma VTEX) e cujo robots.txt não proíbe /api.
-// Conferido em 30/12/2026. Fora por pedirem que robôs não usem: Philco, Casa & Vídeo. Fora por bloquearem: Carrefour.
+// Conferido em 30/12/2026. Fora por pedirem que robôs não usem esta busca: Philco, Britânia, Casa & Vídeo, Polishop, Mobly, Arno.
+// Fora por bloquearem: Carrefour, Midea. Nessas, quem procura é a pessoa, pelos botões de PROCURAR.
 export class ErroFonte extends Error {}
 export const seguro = u => /^https?:\/\//.test(u || '') ? u.replace(/^http:/, 'https:') : null;
 export const semAcento = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -11,6 +12,7 @@ export const semAcento = s => String(s || '').normalize('NFD').replace(/[\u0300-
 const AGENTE = { 'User-Agent': 'Mozilla/5.0 (compatible; ComprasDoApe/1.1; +https://github.com/marcelom1/comprasapeapp)' };
 
 const ELETRO = /\b(geladeiras?|refrigerador(?:es)?|freezer|frigobar|adega|fog(?:ao|oes)|cooktop|fornos?|micro-?\s?ondas|lava-?\s?(?:e seca|roupas?|loucas?)|lavadoras?|secadoras?|tanquinho|coifa|depurador|exaustor|purificador|bebedouro|ar[- ]condicionado|climatizador|ventilador|aquecedor|aspirador|air ?fryer|fritadeira|batedeira|liquidificador|processador|mixer|cafeteira|chaleira eletrica|torradeira|sanduicheira|grill|ferro de passar|panela eletrica|passadeira)\b/;
+const TEXTIL = /\b(lenc(?:ol|ois)|toalhas?|edredo(?:m|ns)|colchas?|cobre-?\s?leito|cobertor(?:es)?|mantas?|fronhas?|travesseiros?|jogo de (?:cama|banho|mesa)|cortinas?|almofadas?|roup(?:ao|oes)|tapetes?|jogo americano|guardanapos?|panos? de prato|saia para cama|protetor de colchao)\b/;
 export const DIRETAS = [
   { id: 'americanas', nome: 'Americanas', host: 'www.americanas.com.br', qtd: 20 },
   { id: 'telhanorte', nome: 'Telhanorte', host: 'www.telhanorte.com.br', qtd: 20 },
@@ -18,7 +20,27 @@ export const DIRETAS = [
   { id: 'brastemp', nome: 'Brastemp', host: 'www.brastemp.com.br', qtd: 8, so: ELETRO },
   { id: 'consul', nome: 'Consul', host: 'www.consul.com.br', qtd: 8, so: ELETRO },
   { id: 'electrolux', nome: 'Electrolux', host: 'loja.electrolux.com.br', qtd: 10, so: ELETRO },
+  // a partir do app 1.0.4
+  { id: 'obramax', nome: 'Obramax', host: 'www.obramax.com.br', qtd: 12 },
+  { id: 'webcontinental', nome: 'WebContinental', host: 'www.webcontinental.com.br', qtd: 20 },
+  { id: 'lojasmm', nome: 'Lojas MM', host: 'www.lojasmm.com', qtd: 15 },
+  { id: 'oster', nome: 'Oster', host: 'www.oster.com.br', qtd: 8, so: ELETRO },
+  { id: 'cadence', nome: 'Cadence', host: 'www.cadence.com.br', qtd: 8, so: ELETRO },
+  { id: 'karsten', nome: 'Karsten', host: 'www.karsten.com.br', qtd: 12, so: TEXTIL },
 ];
+
+// Lojas para a pessoa abrir no navegador, com a busca já feita. O app e o robô não leem nada nelas.
+const q = encodeURIComponent, traco = t => semAcento(t).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const PROCURAR = [
+  { nome: 'Casa & Vídeo', url: t => `https://www.casaevideo.com.br/s?q=${q(t)}` },
+  { nome: 'Philco', so: ELETRO, url: t => `https://www.philco.com.br/${q(t)}?_q=${q(t)}&map=ft` },
+  { nome: 'Tok&Stok', fora: ELETRO, url: t => `https://www.tokstok.com.br/resultado-busca/${traco(t)}` },
+  { nome: 'Leroy Merlin', url: t => `https://www.leroymerlin.com.br/search?term=${q(t)}` },
+];
+export function ondeProcurar(item) {
+  const t = String(item.termo || item.nome || '').replace(/[/\\?#%]+/g, ' ').replace(/\s+/g, ' ').trim(), s = semAcento(t);
+  return t ? PROCURAR.filter(l => (!l.so || l.so.test(s)) && !l.fora?.test(s)).map(l => ({ nome: l.nome, url: l.url(t) })) : [];
+}
 
 // ---------------- busca pública das lojas VTEX ----------------
 const VTEX = '/api/catalog_system/pub/products/search';

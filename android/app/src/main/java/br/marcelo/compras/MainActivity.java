@@ -319,7 +319,8 @@ public class MainActivity extends Activity {
     private final java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
     // só as lojas usadas em js/precos.js e js/lojas.js
     private static final java.util.List<String> LOJAS = java.util.Arrays.asList("api.mercadolibre.com", "open-api.affiliate.shopee.com.br", "serpapi.com",
-        "www.americanas.com.br", "www.telhanorte.com.br", "www.compracerta.com.br", "www.brastemp.com.br", "www.consul.com.br", "loja.electrolux.com.br");
+        "www.americanas.com.br", "www.telhanorte.com.br", "www.compracerta.com.br", "www.brastemp.com.br", "www.consul.com.br", "loja.electrolux.com.br",
+        "www.obramax.com.br", "www.webcontinental.com.br", "www.lojasmm.com", "www.oster.com.br", "www.cadence.com.br", "www.karsten.com.br");
 
     /** Endereço público da internet: nada de rede de casa nem do próprio aparelho. */
     private static boolean publico(String host) throws Exception {
@@ -375,6 +376,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void http(String id, String json) { pool.execute(() -> pedir(id, json, false)); }
         /** Lê a página de um link que a pessoa mandou acompanhar. Em 3xx, o texto é o novo endereço. */
         @JavascriptInterface public void pagina(String id, String json) { pool.execute(() -> pedir(id, json, true)); }
+        /** Endereços que esta versão aceita em http(), para as telas não pedirem loja que ela ainda não conhece. */
+        @JavascriptInterface public String lojas() { return android.text.TextUtils.join(",", LOJAS); }
         @JavascriptInterface public String compartilhado() { String t = recebido; recebido = null; return t == null ? "" : t; }
         @JavascriptInterface public void saveFile(String name, String text) { MainActivity.this.saveFile(name, text); }
         @JavascriptInterface public void googleSignIn(String webClientId) { MainActivity.this.googleSignIn(webClientId); }

@@ -1,5 +1,6 @@
 import * as S from './store.js';
 import * as P from './precos.js';
+import { ondeProcurar } from './lojas.js';
 import * as IA from './ia.js';
 import { COMODOS, TIPOS, REPO } from './config.js';
 
@@ -53,8 +54,9 @@ async function http({ url, method = 'GET', headers = {}, body = null, pagina = f
 }
 
 // ================= busca de preços =================
-/** O app a partir da versão 1.0.3 fala com as lojas que não pedem chave e abre links. */
-const diretas = () => !!window.Android?.pagina;
+/** Lojas sem chave que o app instalado aceita: nenhuma antes da 1.0.3, seis nela, e da 1.0.4 em diante ele mesmo diz quais. */
+const LOJAS_103 = 'www.americanas.com.br,www.telhanorte.com.br,www.compracerta.com.br,www.brastemp.com.br,www.consul.com.br,loja.electrolux.com.br';
+const diretas = () => window.Android?.pagina ? (window.Android.lojas?.() || LOJAS_103).split(',') : false;
 const podeBuscar = () => !S.demo && (diretas() || P.temChaves(chaves()));
 /** Agentes de busca e de validação: acha nas lojas, tira o que não serve e confere com a IA. */
 async function procurar(item, fontes) {
@@ -257,7 +259,8 @@ function abrirItem(id) {
       <dl class="dados"><dt>Cômodo</dt><dd>${esc(nomeDe(comodos(), i.comodo))}</dd><dt>Tipo</dt><dd>${esc(nomeDe(tipos(), i.tipo))}</dd>${i.qtd > 1 ? `<dt>Quantidade</dt><dd>${i.qtd}</dd>` : ''}${i.alvo ? `<dt>Preço máximo</dt><dd class="num">${reais(i.alvo)}</dd>` : ''}<dt>Prioridade</dt><dd>${['', 'Preciso logo', 'Normal', 'Pode esperar'][i.prioridade || 2]}</dd>${i.obs ? `<dt>Detalhes</dt><dd>${esc(i.obs)}</dd>` : ''}</dl>
       ${historico(i, hist)}
       ${l.length || erros.length || !comprado(i) ? `<section><h2>Nas lojas</h2>${comprado(i) ? '' : `<div class="linha" style="margin:6px 0 10px"><button class="peq" data-a="link" data-id="${esc(id)}">Acompanhar pelo link</button></div>`}${erros.length ? `<p class="nota">${esc(erros.join('. '))}.</p>` : ''}${l.length ? '<p class="nota">Frete, cupom e desconto no Pix podem mudar o valor na loja.</p>' : ''}
-        <div>${(todas ? l : l.slice(0, 6)).map(o => ofertaHtml(o, i)).join('')}</div>${l.length > 6 && !todas ? `<button class="limpo" data-a="todas">Ver todas as ${l.length}</button>` : ''}</section>` : ''}`;
+        <div>${(todas ? l : l.slice(0, 6)).map(o => ofertaHtml(o, i)).join('')}</div>${l.length > 6 && !todas ? `<button class="limpo" data-a="todas">Ver todas as ${l.length}</button>` : ''}</section>` : ''}
+      ${comprado(i) ? '' : procurarHtml(i)}`;
   };
   const red = () => { if (!S.dados.itens[id]) return fecharFolha(); $('.corpo').innerHTML = corpo(); $('#folha h2').textContent = S.dados.itens[id].nome; };
   abrirFolha(S.dados.itens[id].nome, corpo(), { redesenha: red, item: id });
@@ -266,6 +269,11 @@ function abrirItem(id) {
   const s1 = S.acompanhar('ofertas', id, so(d => { of = d; red(); })), s2 = S.acompanhar('historico', id, so(d => { hist = d; red(); }));
   folha.fecha = () => { s1(); s2(); };
   if (S.dados.itens[id].temFoto) S.ler('fotos', id).then(so(d => { if (d) { foto = d.img; red(); } }));
+}
+/** Lojas que o robô não consulta: a pessoa abre, procura e, se gostar, compartilha de volta. */
+function procurarHtml(i) {
+  const l = ondeProcurar(i); if (!l.length) return '';
+  return `<section class="procurar"><h2>Procurar também em</h2><p class="nota">Abre a loja com a busca pronta. Se gostar de um produto, toque em Compartilhar e escolha Compras do Apê.</p><div class="linha">${l.map(x => `<a class="botao" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.nome)}</a>`).join('')}</div></section>`;
 }
 function ofertaHtml(o, i) {
   const minha = P.mesma(o, i?.escolhida), lk = linkBom(o.link), im = linkBom(o.img);
@@ -394,7 +402,7 @@ function telaAjustes() {
   <section class="sec"><h2>Atualização semanal</h2><p>${rob?.ultima ? `O robô passou em ${dataBR(rob.ultima.slice(0, 10))} e atualizou ${rob.itens ?? 0} itens.${rob.erro ? ' ' + esc(rob.erro) : ''}` : 'O robô ainda não rodou. Enquanto isso, atualize por aqui.'}</p><div><button data-a="todos">Atualizar todos agora</button></div></section>
   <section class="sec"><h2>IA (Gemini)</h2><p class="nota">Lê as fotos e confere as ofertas. A chave é grátis e fica só neste aparelho.</p>
     <form id="fIA" class="pilha">${seg('gemini', 'Chave do Gemini', chaveIA())}<label class="linha" style="flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" name="robo" ${c.gemini ? 'checked' : ''}><span>Usar também no robô semanal. Para isso ela fica guardada no seu banco de dados.</span></label><div class="linha"><button class="pri">Salvar e testar</button><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Criar chave grátis</a></div></form></section>
-  <section class="sec"><h2>Lojas</h2><p>${P.listaDiretas()} são consultadas direto, sem chave.${window.Android && !diretas() ? ' Atualize o app, no fim desta tela, para ligar.' : ''}</p><p class="nota">As outras precisam de chave. Elas ficam no seu banco de dados, que só as contas liberadas leem, para o celular e o robô usarem as mesmas.</p>
+  <section class="sec"><h2>Lojas</h2><p>${P.listaDiretas()} são consultadas direto, sem chave.${window.Android && P.fontesProntas({}, { diretas: diretas() }).length < P.fontesProntas({}, { diretas: true }).length ? ' O robô já consulta todas. Para o botão Buscar preços fazer o mesmo, atualize o app no fim desta tela.' : ''}</p><p class="nota">As outras precisam de chave. Elas ficam no seu banco de dados, que só as contas liberadas leem, para o celular e o robô usarem as mesmas.</p>
     <form id="fLojas" class="pilha"><h3>Mercado Livre</h3><div class="dois"><label>ID do aplicativo<input name="mlId" autocomplete="off" value="${esc(c.mlId)}"></label>${seg('mlSegredo', 'Chave secreta', c.mlSegredo)}</div><a href="https://developers.mercadolivre.com.br/devcenter" target="_blank" rel="noopener">Criar aplicativo no Mercado Livre</a>
     <h3>Shopee</h3><div class="dois"><label>App ID<input name="shopeeId" autocomplete="off" value="${esc(c.shopeeId)}"></label>${seg('shopeeSegredo', 'Senha da API', c.shopeeSegredo)}</div><a href="https://affiliate.shopee.com.br/open_api" target="_blank" rel="noopener">Pedir acesso na Shopee Afiliados</a>
     <h3>Outras lojas</h3>${seg('serpapi', 'Chave da SerpApi', c.serpapi)}<a href="https://serpapi.com/users/sign_up" target="_blank" rel="noopener">Criar conta na SerpApi</a>
