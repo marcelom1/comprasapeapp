@@ -319,6 +319,7 @@ function abrirForm(id) {
 }
 
 // ================= ajustes =================
+let resLojas = '';                      // resultado do último teste das lojas: continua na tela quando ela é redesenhada
 function telaAjustes() {
   const c = chaves(), rob = S.dados.config.robo, lixo = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
   const ed = (l, k) => l.map(x => `<div class="ed ${k === 'tipos' ? 'sem' : ''}" data-id="${esc(x.id)}"><input value="${esc(x.nome)}" aria-label="Nome" maxlength="30">${k === 'comodos' ? `<input value="${x.orcamento || ''}" inputmode="numeric" placeholder="Orçamento" aria-label="Orçamento de ${esc(x.nome)}">` : ''}<button data-a="tirar" aria-label="Tirar ${esc(x.nome)}">${lixo}</button></div>`).join('');
@@ -331,7 +332,7 @@ function telaAjustes() {
     <form id="fLojas" class="pilha"><h3>Mercado Livre</h3><div class="dois"><label>ID do aplicativo<input name="mlId" autocomplete="off" value="${esc(c.mlId)}"></label>${seg('mlSegredo', 'Chave secreta', c.mlSegredo)}</div><a href="https://developers.mercadolivre.com.br/devcenter" target="_blank" rel="noopener">Criar aplicativo no Mercado Livre</a>
     <h3>Shopee</h3><div class="dois"><label>App ID<input name="shopeeId" autocomplete="off" value="${esc(c.shopeeId)}"></label>${seg('shopeeSegredo', 'Senha da API', c.shopeeSegredo)}</div><a href="https://affiliate.shopee.com.br/open_api" target="_blank" rel="noopener">Pedir acesso na Shopee Afiliados</a>
     <h3>Outras lojas</h3>${seg('serpapi', 'Chave da SerpApi', c.serpapi)}<a href="https://serpapi.com/users/sign_up" target="_blank" rel="noopener">Criar conta na SerpApi</a>
-    <div><button class="pri">Salvar e testar</button></div><p id="rLojas" class="nota" role="status"></p></form></section>
+    <div><button class="pri">Salvar e testar</button></div><p id="rLojas" class="nota" role="status">${esc(resLojas)}</p></form></section>
   <section class="sec"><h2>Cômodos</h2><div id="edC" class="pilha" style="gap:8px">${ed(comodos(), 'comodos')}</div><div class="linha"><button class="peq" data-a="mais" data-k="edC">Adicionar cômodo</button><button class="pri peq" data-a="salvarGeral">Salvar</button></div></section>
   <section class="sec"><h2>Tipos</h2><div id="edT" class="pilha" style="gap:8px">${ed(tipos(), 'tipos')}</div><div class="linha"><button class="peq" data-a="mais" data-k="edT">Adicionar tipo</button><button class="pri peq" data-a="salvarGeral">Salvar</button></div></section>
   <section class="sec"><h2>Aplicativo</h2><p id="versao">${window.Android ? 'Versão ' + esc(Android.version()) : 'A busca nas lojas funciona no app Android.'}</p><div class="linha">${window.Android ? '<button data-a="atualizarApp">Procurar atualização</button>' : `<a href="https://github.com/${REPO}/releases/latest/download/ComprasDoApe.apk">Baixar o app Android</a>`}<button data-a="backup">Baixar backup</button></div></section>
@@ -342,13 +343,14 @@ function telaAjustes() {
   };
   $('#fLojas').onsubmit = e => {
     e.preventDefault(); if (S.demo) return avisar('Entre com sua conta para cadastrar as chaves.');
-    const f = Object.fromEntries(new FormData(e.target)), n = { mlId: f.mlId.trim() || null, shopeeId: f.shopeeId.trim() || null };
-    for (const k of ['mlSegredo', 'shopeeSegredo', 'serpapi']) if (f[k].trim()) n[k] = f[k].trim();
-    const todas = { ...chaves(), ...n }; S.salvar('config', 'chaves', n);
+    const f = Object.fromEntries(new FormData(e.target)), so = v => v.replace(/\s+/g, ''), n = { mlId: so(f.mlId) || null, shopeeId: so(f.shopeeId) || null };
+    for (const k of ['mlSegredo', 'shopeeSegredo', 'serpapi']) if (so(f[k])) n[k] = so(f[k]);
+    const todas = { ...chaves(), ...n }, diz = t => { resLojas = t; const p = $('#rLojas'); if (p) p.textContent = t; };
+    diz(''); S.salvar('config', 'chaves', n);
     comEspera(e.submitter, 'Testando', async () => {
-      const prontas = P.fontesProntas(todas); if (!prontas.length) return void ($('#rLojas').textContent = 'Salvo. Faltam chaves para testar.');
+      const prontas = P.fontesProntas(todas); if (!prontas.length) return diz('Salvo. Faltam chaves para testar.');
       const r = await P.buscarOfertas({ nome: 'Liquidificador', termo: 'liquidificador' }, todas, { http });
-      $('#rLojas').textContent = prontas.map(x => `${P.FONTES[x]}: ${r.erros[x] || 'funcionando'}`).join('. ') + '.';
+      diz(prontas.map(x => `${P.FONTES[x]}: ${r.erros[x] || 'funcionando'}`).join('. ') + '.');
       for (const i of e.target.querySelectorAll('[type=password]')) if (i.value) { i.value = ''; i.placeholder = 'Salva. Digite para trocar'; }
     });
   };

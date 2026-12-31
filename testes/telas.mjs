@@ -33,6 +33,7 @@ await pg.goto(url); await pg.click('[data-a=entrar]'); await pg.waitForSelector(
 await pg.click('#nav [data-t=ajustes]'); await pg.fill('[name=gemini]', 'AIza-chave-de-teste-1234567890'); await pg.click('#fIA .pri'); await ate(() => localStorage.getItem('compras-gemini'), 'salvar a chave');
 assert.equal((await doc('config', 'chaves')).gemini, null, 'sem marcar a opção, a chave da IA não vai para o banco');
 await pg.fill('[name=mlId]', '123'); await pg.fill('[name=mlSegredo]', 'segredo'); await pg.click('#fLojas .pri'); await ate(() => /Mercado Livre: funcionando/.test(document.querySelector('#rLojas')?.textContent), 'testar a loja');
+await pg.click('#nav [data-t=lista]'); await pg.click('#nav [data-t=ajustes]'); assert.match(await pg.textContent('#rLojas'), /funcionando/, 'o resultado continua na tela');
 // cadastro com IA e busca automática
 await pg.click('#nav .mais'); await pg.fill('[name=livre]', 'geladeira inox até R$ 4.000'); await pg.click('[data-a=entender]'); await ate(() => document.querySelector('[name=nome]').value === 'Geladeira inox', 'preencher com a IA');
 assert.equal(await pg.inputValue('[name=alvo]'), '4000'); await pg.click('#fi > .pri');

@@ -84,6 +84,17 @@ export const mesma = (o, e) => !!(o && e && o.fonte === e.fonte && String(o.id) 
 const lerJson = r => { try { return JSON.parse(r.texto); } catch { return {}; } };
 class ErroFonte extends Error {}
 
+/** O motivo que o Mercado Livre deu, com o código dele, para saber o que corrigir. */
+function recusaML(status, j) {
+  const cod = String(j.error || j.code || status).slice(0, 60);
+  const m = {
+    invalid_client: 'o ID ou a chave secreta não conferem. Copie a chave de novo e salve',
+    unauthorized_client: 'o aplicativo ainda não tem autorização na sua conta',
+    unauthorized_application: 'o aplicativo está bloqueado ou aguardando aprovação',
+    unsupported_grant_type: 'falta marcar Client Credentials no cadastro do aplicativo',
+  }[cod] || 'recusou o acesso' + (j.message ? ': ' + String(j.message).slice(0, 140) : '');
+  return `${m} (${cod})`;
+}
 const tokensML = new Map();
 async function tokenML(c, http) {
   const g = tokensML.get(c.mlId);
@@ -94,7 +105,7 @@ async function tokenML(c, http) {
     body: new URLSearchParams({ grant_type: 'client_credentials', client_id: c.mlId, client_secret: c.mlSegredo }).toString(),
   });
   const j = lerJson(r);
-  if (!j.access_token) throw new ErroFonte(r.status >= 500 ? 'fora do ar' : 'não aceitou as chaves (confira em Ajustes)');
+  if (!j.access_token) throw new ErroFonte(r.status >= 500 ? 'fora do ar' : recusaML(r.status, j));
   tokensML.set(c.mlId, { t: j.access_token, ate: Date.now() + Math.max(60, (j.expires_in || 3600) - 300) * 1000 });
   return j.access_token;
 }

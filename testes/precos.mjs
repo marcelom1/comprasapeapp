@@ -97,3 +97,10 @@ test('robô: conversa com o Firestore', async () => {
   const w = JSON.parse(pedidos.at(-1)[1].body).writes[0]; assert.equal(w.update.name, 'projects/compras-dados/databases/(default)/documents/itens/1'); assert.deepEqual(w.updateMask, { fieldPaths: ['n'] });
 });
 test('IA: acha o JSON mesmo com texto em volta', () => { assert.deepEqual(extrairJson('Claro!\n```json\n[{"a":1}]\n```'), [{ a: 1 }]); assert.equal(extrairJson('nada'), undefined); });
+test('Mercado Livre: mostra o motivo da recusa', async () => {
+  const erro = async (status, corpo) => (await buscarOfertas({ nome: 'Sofá' }, { mlId: '77', mlSegredo: 'segredo-x' }, { http: async () => ({ status, texto: corpo }) })).erros.ml;
+  assert.match(await erro(400, '{"error":"invalid_client","message":"invalid client_id or client_secret"}'), /não conferem.*\(invalid_client\)/);
+  assert.match(await erro(403, '{"error":"unauthorized_client"}'), /autorização.*\(unauthorized_client\)/);
+  assert.match(await erro(403, '{"message":"blocked","code":"PA_X"}'), /recusou o acesso: blocked \(PA_X\)/);
+  assert.match(await erro(403, '<html>'), /recusou o acesso \(403\)/); assert.equal(await erro(503, ''), 'fora do ar');
+});
