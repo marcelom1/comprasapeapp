@@ -8,7 +8,7 @@ e um **app Android** que se atualiza sozinho.
 
 - **Planta**: cada cômodo acende conforme os itens são comprados, com o que falta gastar e o orçamento de cada um.
 - **Etapas**: Para mudar, Primeiro mês e Pode esperar, com quanto falta em cada uma. A etapa é o campo `prioridade` do item (1, 2 e 3).
-- **Lista básica** pronta, por cômodo: a pessoa marca o que falta e o que já tem. Fica em `js/plano.js`. Os itens principais têm o preço buscado na hora, só nas lojas diretas; o Google Shopping entra com o robô. As miudezas entram sem busca automática, para não gastar o limite de buscas.
+- **Lista básica** pronta, por cômodo: a pessoa marca o que falta e o que já tem. Fica em `js/plano.js`. Os itens principais têm o preço buscado na hora, só nas lojas diretas; o Google Shopping entra com o robô. As miudezas ficam fora da atualização semanal, e o **Atualizar todos** busca o preço delas também só nas lojas diretas. Kits contam pela quantidade: um pacote com 6 cobre 6.
 - **Já temos**: conta como resolvido, sem virar gasto nem gastar busca.
 - **Antes de comprar**: o que conferir em cada tipo de produto (medida, voltagem, gás, elevador).
 - **Até a mudança**: com a data, a margem de frete e o que já foi guardado, mostra quanto guardar por mês.

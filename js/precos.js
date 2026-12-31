@@ -60,6 +60,17 @@ export function parecido(pedido, titulo) {
   if (!q.length) return 0;
   return q.filter(p => t.has(p)).length / q.length;
 }
+/** Quantas unidades vêm no anúncio: "Kit 10 Cabides" ou "Copos 300ml 6 peças" => 10 e 6. Sem indicação clara, 1. */
+export function porEmbalagem(titulo) {
+  const s = semAcento(titulo).replace(/(\d)[.,]\d+/g, '$1x');           // "2,5 m" não é quantidade
+  const n = +(/\b(\d{1,3})\s*(?:pecas?|pcs?|pç?s?|unidades?|unids?|unds?|uns?)\b/.exec(s) || /(?:\b(?:kit|jogo|conjunto|pack|pacote|caixa|com)|\bc\/)\s*(?:de |com |c\/)?\s*(\d{1,3})\b(?!\s*(?:ml|l|litros?|cm|mm|m|mt|metros?|w|watts|v|volts|k?g|gramas|fios|lugares|bocas|portas|gavetas|polegadas|velocidades|x|em|anos?|%|\/)(?![a-z]))/.exec(s) || [])[1];
+  return n > 1 && n <= 200 ? n : 1;
+}
+/** Quantas vezes comprar a oferta para chegar na quantidade do item. Quem pede "Jogo de..." já conta em jogos. */
+export function vezes(item) {
+  const q = item.qtd || 1, o = item.escolhida || item.melhor; if (q < 2 || !o?.titulo || /\b(jogo|kit|conjunto|pacote|par)\b/.test(semAcento(item.nome))) return q;
+  return Math.ceil(q / porEmbalagem(o.titulo));
+}
 // O mesmo produto com outro nome nas lojas: [como a pessoa escreve, o outro nome]
 const NOMES = [
   [/\bgeladeira\b/, 'refrigerador'], [/\brefrigerador\b/, 'geladeira'], [/\bguarda-?\s?roupas?\b/, 'roupeiro'], [/\broupeiro\b/, 'guarda-roupa'],

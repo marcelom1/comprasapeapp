@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { buscaPreco, outroNome, temModelo, avisoVale, numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, compararCom, fontesProntas, resumirErros } from '../js/precos.js';
+import { porEmbalagem, vezes, buscaPreco, outroNome, temModelo, avisoVale, numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, compararCom, fontesProntas, resumirErros } from '../js/precos.js';
 import { DIRETAS, acharLink, lerLink, lerPagina, ofertaVtex, ondeProcurar, robotsPermite } from '../js/lojas.js';
 import { BASICO, contaMudanca, etapaDe, jaCoberto, oQueConferir, textoLista, assinatura, paresDe, repetidosParaDecidir } from '../js/plano.js';
 import { TIPOS, COMODOS } from '../js/config.js';
@@ -312,4 +312,9 @@ test('IA acha repetidos: devolve os ids, sem preço no pedido, e ignora resposta
     resp = [{ itens: [0, 1], tipo: 'repetido', motivo: 'São a mesma coisa.' }, { itens: [0, 0], tipo: 'repetido' }, { itens: [1, 99] }, 'x', null]; assert.deepEqual(await acharRepetidos('k', l, COMODOS), [{ ids: ['a', 'b'], tipo: 'repetido', motivo: 'São a mesma coisa.' }]); assert.ok(!pedido.includes('4321'));
     resp = { itens: ['0', '1'], tipo: 'outro' }; assert.deepEqual(await acharRepetidos('k', l, COMODOS), [{ ids: ['a', 'b'], tipo: 'funcao', motivo: '' }]); resp = { grupos: [] }; assert.deepEqual(await acharRepetidos('k', l, COMODOS), []);
   } finally { globalThis.fetch = antes; }
+});
+test('kits: conta as unidades do anúncio, e não confunde com medida', () => {
+  for (const [t, n] of [['Kit 10 Cabides de Veludo', 10], ['Jogo de Copos Long Drink 300ml 6 peças', 6], ['Conjunto com 6 Pratos Rasos', 6], ['Panos de Prato c/ 5', 5], ['Lâmpada LED 9W 6500K', 1], ['Copo com 300 ml', 1], ['Kit 2,5 m extensão', 1], ['Travesseiro 50x70', 1], ['Toalha de Banho 70 cm x 1,40 m', 1], ['Cabide 50 unidades', 50], ['Jogo de Copos 300ml', 1], ['Fogão com 4 bocas', 1], ['Toalha 500 g/m2', 1], ['', 1]]) assert.equal(porEmbalagem(t), n, t);
+  const v = (nome, qtd, titulo) => vezes({ nome, qtd, melhor: { titulo } });
+  assert.equal(v('Cabides', 30, 'Kit 10 Cabides'), 3); assert.equal(v('Copos', 6, 'Jogo de Copos 6 peças'), 1); assert.equal(v('Copos', 7, 'Jogo de Copos 6 peças'), 2); assert.equal(v('Copos', 6, 'Copo avulso'), 6); assert.equal(v('Jogo de lençol de casal', 2, 'Jogo de lençol casal 4 peças'), 2); assert.equal(vezes({ nome: 'x', qtd: 3 }), 3); assert.equal(vezes({ nome: 'x' }), 1);
 });

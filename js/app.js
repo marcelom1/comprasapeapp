@@ -25,8 +25,9 @@ const chaves = () => S.dados.config.chaves || {};
 const chaveIA = () => local.ler('gemini');
 const tenho = i => i.status === 'tenho';                    // já era de vocês: conta como resolvido, mas não como gasto
 const comprado = i => i.status === 'comprado' || tenho(i);
-const gastoCom = i => tenho(i) ? 0 : i.pago ?? (unitario(i) || 0) * (i.qtd || 1);
-const porComprar = l => l.reduce((s, i) => s + (unitario(i) || 0) * (i.qtd || 1), 0);
+const custo = i => (unitario(i) || 0) * P.vezes(i);         // pacote com 6 copos cobre 6 copos
+const gastoCom = i => tenho(i) ? 0 : i.pago ?? custo(i);
+const porComprar = l => l.reduce((s, i) => s + custo(i), 0);
 const unitario = i => i.escolhida?.preco ?? i.melhor?.preco ?? i.alvo ?? null;
 const nomeDe = (l, id) => l.find(x => x.id === id)?.nome || 'Sem lugar';
 
@@ -111,7 +112,7 @@ async function buscarItem(id, segunda, fontes) {
 async function buscarSemPreco() {
   const fontes = P.fontesProntas(chaves(), { diretas: diretas() }).filter(f => f !== 'google');
   if (S.demo || tarefas.has('novos') || !fontes.length) return;
-  const fila = itens().filter(i => P.buscaPreco(i) && !i.precoEm && !tarefas.has(i.id) && i.por === S.quem()).map(i => i.id), total = fila.length; if (!total) return;
+  const fila = itens().filter(i => !comprado(i) && !i.precoEm && !tarefas.has(i.id) && i.por === S.quem()).map(i => i.id), total = fila.length; if (!total) return;
   let feitos = 0, falhas = 0, achou = 0; tarefa('novos', { feitos, total });
   const leva = async () => {
     for (let id; falhas < 3 && (id = fila.shift());) {
@@ -124,10 +125,18 @@ async function buscarSemPreco() {
 }
 async function atualizarTodos(botao) {
   if (tarefas.has('todos')) return;
-  const l = itens().filter(P.buscaPreco); let n = 0, falhas = 0; tarefa('todos', { feitos: 0, total: l.length });
+  // todos mesmo: os que estão fora da atualização semanal também, só que sem gastar o Google Shopping com eles
+  const l = itens().filter(i => !comprado(i)), fila = [...l], sem = P.fontesProntas(chaves(), { diretas: diretas() }).filter(f => f !== 'google'); if (!l.length) return avisar('Não há itens por comprar.');
+  let n = 0, falhas = 0, achou = 0, erro = null; tarefa('todos', { feitos: 0, total: l.length });
   await comEspera(botao, 'Buscando', async mostra => {
-    for (const i of l) { mostra(`${++n} de ${l.length}`); tarefa('todos', { feitos: n - 1 }); try { await atualizarItem(i.id); } catch (e) { if (++falhas === 3 && falhas === n) throw e; } }
-    avisar(falhas ? `Atualizado, mas ${falhas} ${falhas === 1 ? 'item ficou' : 'itens ficaram'} sem resposta.` : 'Preços atualizados.');
+    const leva = async () => {
+      for (let i; !erro && (i = fila.shift());) {
+        try { if (S.dados.itens[i.id] && (await atualizarItem(i.id, false, P.buscaPreco(i) ? undefined : sem)).achou) achou++; } catch (e) { if (++falhas === 3 && falhas > n) erro = e; }
+        mostra(`${++n} de ${l.length}`); tarefa('todos', { feitos: n });
+      }
+    };
+    await Promise.all([leva(), leva()]); if (erro) throw erro;
+    avisar(`Preços atualizados: ${achou} de ${l.length} ${l.length === 1 ? 'item' : 'itens'} com oferta.${falhas ? ` ${falhas} sem resposta das lojas.` : ''}`);
   });
   tarefa('todos', null);
 }
@@ -297,7 +306,7 @@ function abrirBasico() {
 const mini = i => imgBoa(i.mini) ? `<img class="mini" src="${esc(i.mini)}" alt="">` : `<span class="mini" aria-hidden="true">${esc((i.nome || '?')[0].toUpperCase())}</span>`;
 function linhaItem(i) {
   const v = tenho(i) ? null : comprado(i) ? gastoCom(i) || null : unitario(i), dif = !comprado(i) && i.anterior && i.melhor ? (i.melhor.preco - i.anterior) / i.anterior : 0;
-  const det = tenho(i) ? 'Já temos' : comprado(i) ? `Comprado${i.compradoEm ? ' em ' + dataBR(i.compradoEm) : ''}` : i.melhor ? i.escolhida?.loja || i.melhor.loja : i.alvo ? 'Seu preço máximo' : i.acompanhar === false ? 'Sem busca automática de preço' : 'Sem preço ainda';
+  const det = tenho(i) ? 'Já temos' : comprado(i) ? `Comprado${i.compradoEm ? ' em ' + dataBR(i.compradoEm) : ''}` : i.melhor ? i.escolhida?.loja || i.melhor.loja : i.alvo ? 'Seu preço máximo' : i.precoEm ? 'Nenhuma oferta encontrada' : 'Sem preço ainda';
   return `<button class="item ${comprado(i) ? 'feito' : ''}" data-a="abrir" data-id="${esc(i.id)}">${mini(i)}<span><span class="nome">${esc(i.nome)}${i.qtd > 1 ? ` (${i.qtd})` : ''}</span><span class="det">${esc(det)}</span></span>
     <span class="preco num">${v != null ? preco(v) : ''}${Math.abs(dif) >= .01 ? `<small class="${dif < 0 ? 'desceu' : 'subiu'}">${dif < 0 ? 'caiu' : 'subiu'} ${Math.round(Math.abs(dif) * 100)}%</small>` : ''}</span></button>`;
 }
@@ -455,7 +464,7 @@ function abrirItem(id) {
         : m ? `<span>${i.escolhida ? 'A oferta que você escolheu' : 'Melhor preço'}</span><strong>${preco(m.preco)}</strong><span>${esc(m.loja)}, visto em ${dataBR(m.em)}${Math.abs(dif) >= 1 ? `. <span class="${dif < 0 ? 'desceu' : 'subiu'}">${dif < 0 ? 'Caiu' : 'Subiu'} ${reais(Math.abs(dif))}</span>` : ''}</span>${i.escolhida && i.melhor?.preco < m.preco ? `<span class="nota">Há outra por ${preco(i.melhor.preco)}, ${esc(i.melhor.loja)}</span>` : ''}`
           : '<span>Ainda sem preço</span>'}</div>
       <div class="linha">${comprado(i) ? `<button data-a="desfazer" data-id="${esc(id)}">Voltar para a lista</button>` : `<button class="pri" data-a="buscar" data-id="${esc(id)}" ${tarefas.has(id) ? 'disabled' : ''}>${tarefas.has(id) ? 'Buscando nas lojas' : 'Buscar preços'}</button><button data-a="comprei" data-id="${esc(id)}">Comprei</button><button data-a="jaTemos" data-id="${esc(id)}">Já temos</button>`}<button class="limpo" data-a="editar" data-id="${esc(id)}">Editar</button></div>
-      <dl class="dados"><dt>Cômodo</dt><dd>${esc(nomeDe(comodos(), i.comodo))}</dd><dt>Tipo</dt><dd>${esc(nomeDe(tipos(), i.tipo))}</dd>${i.qtd > 1 ? `<dt>Quantidade</dt><dd>${i.qtd}</dd>` : ''}${i.alvo ? `<dt>Preço máximo</dt><dd class="num">${reais(i.alvo)}</dd>` : ''}<dt>Etapa</dt><dd>${ETAPAS[etapaDe(i) - 1].nome}</dd>${i.acompanhar === false && !comprado(i) ? '<dt>Preço</dt><dd>Só quando você buscar</dd>' : ''}${i.obs ? `<dt>Detalhes</dt><dd>${esc(i.obs)}</dd>` : ''}</dl>
+      <dl class="dados"><dt>Cômodo</dt><dd>${esc(nomeDe(comodos(), i.comodo))}</dd><dt>Tipo</dt><dd>${esc(nomeDe(tipos(), i.tipo))}</dd>${i.qtd > 1 ? `<dt>Quantidade</dt><dd>${i.qtd}</dd>${!comprado(i) && custo(i) ? `<dt>Total</dt><dd class="num">${reais(custo(i))}${P.vezes(i) < i.qtd ? `, ${P.vezes(i)} ${P.vezes(i) === 1 ? 'pacote' : 'pacotes'} com ${P.porEmbalagem((i.escolhida || i.melhor).titulo)}` : ''}</dd>` : ''}` : ''}${i.alvo ? `<dt>Preço máximo</dt><dd class="num">${reais(i.alvo)}</dd>` : ''}<dt>Etapa</dt><dd>${ETAPAS[etapaDe(i) - 1].nome}</dd>${i.acompanhar === false && !comprado(i) ? '<dt>Preço</dt><dd>Fora da atualização semanal</dd>' : ''}${i.obs ? `<dt>Detalhes</dt><dd>${esc(i.obs)}</dd>` : ''}</dl>
       ${comprado(i) ? '' : conferirHtml(i)}
       ${historico(i, hist)}
       ${l.length || dfs.length || erros.length || !comprado(i) ? `<section><h2>Nas lojas</h2>${comprado(i) ? '' : `<div class="linha" style="margin:6px 0 10px"><button class="peq" data-a="link" data-id="${esc(id)}">Acompanhar pelo link</button></div>`}${erros.length ? `<p class="nota">${esc(erros.join('. '))}.</p>` : ''}${l.length || dfs.length ? '<p class="nota">Frete, cupom e desconto no Pix podem mudar o valor na loja.</p>' : ''}${dfs.length && !l.length ? '<p class="nota">Desta vez nenhuma oferta parecida com a foto.</p>' : ''}
@@ -700,7 +709,7 @@ const ACOES = {
   abrir: b => { ordem = naTela(); abrirItem(b.dataset.id); }, vizinho: b => { const v = b.dataset.v; abrirItem(b.dataset.id); $(`#folha [data-v=${v}]:not(:disabled)`)?.focus({ preventScroll: true }); }, editar: b => abrirForm(b.dataset.id), todas: () => folha.todas(),
   buscar: b => comEspera(b, 'Buscando nas lojas', async () => { const r = await atualizarItem(b.dataset.id, true); avisar(r.achou ? `${r.achou} ofertas encontradas.` : 'Nada encontrado. Tente mudar o que procurar, em Editar.'); }),
   todos: b => atualizarTodos(b),
-  comprei: async b => { const i = S.dados.itens[b.dataset.id], v = unitario(i); const r = await perguntar('Quanto você pagou?', `<label>Valor total${i.qtd > 1 ? ` das ${i.qtd} unidades` : ''}<input name="v" inputmode="decimal" value="${v ? (v * (i.qtd || 1)).toFixed(2).replace('.', ',') : ''}"></label>`, 'Comprei'); if (r) { S.salvar('itens', i.id, { status: 'comprado', pago: P.numero(r.v), compradoEm: hoje() }); avisar(`${i.nome} comprado.`); } },
+  comprei: async b => { const i = S.dados.itens[b.dataset.id], v = unitario(i); const r = await perguntar('Quanto você pagou?', `<label>Valor total${i.qtd > 1 ? ` das ${i.qtd} unidades` : ''}<input name="v" inputmode="decimal" value="${v ? custo(i).toFixed(2).replace('.', ',') : ''}"></label>`, 'Comprei'); if (r) { S.salvar('itens', i.id, { status: 'comprado', pago: P.numero(r.v), compradoEm: hoje() }); avisar(`${i.nome} comprado.`); } },
   desfazer: b => S.salvar('itens', b.dataset.id, { status: 'falta', pago: null, compradoEm: null }),
   escolher: async b => { const i = S.dados.itens[b.dataset.id], alvo = { fonte: b.dataset.f, id: b.dataset.o }; if (P.mesma(alvo, i.escolhida)) { S.salvar('itens', i.id, { escolhida: null, ...(alvo.fonte === 'link' ? { links: (i.links || []).filter(x => x !== alvo.id) } : {}) }); return; } const o = (await S.ler('ofertas', i.id))?.lista.find(x => P.mesma(x, alvo)); if (o) { S.salvar('itens', i.id, { escolhida: { ...resumoOferta(o, o.em || hoje()), id: o.id, img: o.img || null } }); avisar('O robô vai acompanhar o preço desta oferta.'); } },
   fotoItem: b => folha.foto(!!b.dataset.c), lerItemDeNovo: () => folha.deNovo(),
