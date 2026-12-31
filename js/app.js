@@ -84,8 +84,10 @@ function reduzir(img, lado, q, corte) {
   const [x, y, w, h] = corte || [0, 0, img.naturalWidth, img.naturalHeight], k = Math.min(1, lado / Math.max(w, h)), c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, x, y, w, h, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', q);
+  // WebP ocupa menos da metade do JPEG com qualidade parecida; quem não sabe gravar WebP devolve outro formato
+  const p = c.toDataURL('image/webp', q - .05); return p.startsWith('data:image/webp') ? p : c.toDataURL('image/jpeg', q);
 }
+const kbDe = d => Math.max(1, Math.round(d.length / 1024));
 /** Cada documento do Firestore aceita até 1 MiB: diminui até caber com folga. */
 function grande(img) { for (const [l, q] of [[1400, .8], [1200, .72], [1000, .65], [800, .6]]) { const d = reduzir(img, l, q); if (d.length < 700000) return d; } return reduzir(img, 600, .5); }
 const quadrado = img => { const w = img.naturalWidth, h = img.naturalHeight, l = Math.min(w, h); return reduzir(img, 160, .7, [(w - l) / 2, (h - l) / 2, l, l]); };
@@ -178,11 +180,11 @@ async function novaFoto(camera) {
   const foto = grande(img), id = S.novoId();
   abrirFolha('Lendo a foto', `<img class="fotog" src="${foto}" alt="Foto enviada"><p id="prog" role="status">A IA está separando os itens. Leva alguns segundos.</p>`, { trava: true });
   try {
-    const achados = await IA.separarItens(chaveIA(), foto.split(',')[1], comodos(), tipos(), r.c || null);
+    const achados = await IA.separarItens(chaveIA(), foto, comodos(), tipos(), r.c || null);
     if (!achados.length) throw new Error('A IA não achou nenhum item para comprar nesta foto. Tente outra, com o ambiente mais de perto.');
     const base = await abrirImg(foto);
     S.salvar('fotos', id, { img: foto }, true);
-    S.salvar('analises', id, { em: new Date().toISOString(), comodo: r.c || null, mini: reduzir(base, 240, .7), por: S.quem() }, true);
+    S.salvar('analises', id, { em: new Date().toISOString(), comodo: r.c || null, mini: reduzir(base, 240, .7), kb: kbDe(foto), por: S.quem() }, true);
     achados.forEach((a, k) => {
       S.salvar('sugestoes', `${id}-${k}`, { ...a, analise: id, ordem: k + 1, mini: a.caixa ? reduzir(base, 240, .76, areaDoItem(a.caixa, base.naturalWidth, base.naturalHeight)) : null }, true);
     });
@@ -309,21 +311,36 @@ function abrirForm(id) {
     <button class="pri">${id ? 'Salvar' : 'Adicionar'}</button>${id ? `<button type="button" class="perigo" data-a="apagarItem" data-id="${esc(id)}">Apagar item</button>` : ''}</form>`);
   folha.foto = async cam => { const g = await escolherFoto(cam); if (g) { nova = g; const p = $('#prev'); p.src = reduzir(g, 900, .8); p.style.maxHeight = ''; p.hidden = false; } };
   $('#fi').onsubmit = e => {
-    e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)), n = id || S.novoId(), nome = f.nome.trim(); if (!nome) return;
+    e.preventDefault(); const g = nova && grande(nova), f = Object.fromEntries(new FormData(e.target)), n = id || S.novoId(), nome = f.nome.trim(); if (!nome) return;
     const termo = f.termo.trim() || nome, mudou = id && termo !== i.termo;
     S.salvar('itens', n, {
       nome, termo, comodo: f.comodo, tipo: f.tipo, alvo: P.numero(f.alvo), qtd: Math.max(1, parseInt(f.qtd) || 1), prioridade: +f.prioridade, obs: f.obs.trim(),
-      ...(id ? {} : { status: 'falta', criado: Date.now(), por: S.quem() }), ...(nova ? { mini: quadrado(nova), temFoto: true } : {}),
+      ...(id ? {} : { status: 'falta', criado: Date.now(), por: S.quem() }), ...(nova ? { mini: quadrado(nova), temFoto: true, kb: kbDe(g) } : {}),
       ...(mudou ? { melhor: null, escolhida: null, anterior: null, precoEm: null } : {}),   // outro produto: os preços antigos não valem mais
     });
     if (mudou) { S.apagar('ofertas', n); S.apagar('historico', n); }
-    if (nova) S.salvar('fotos', n, { img: grande(nova) }, true);
+    if (nova) S.salvar('fotos', n, { img: g }, true);
     avisar(id ? 'Salvo.' : `${nome} entrou na lista.`); abrirItem(n);
     if ((!id || mudou) && P.temChaves(chaves()) && !S.demo) comEspera($('#folha [data-a=buscar]'), 'Buscando nas lojas', () => atualizarItem(n));
   };
 }
 
 // ================= ajustes =================
+const LIMITE_MB = 1024;                 // o plano grátis do Firebase guarda 1 GiB
+const comFoto = () => [...Object.values(S.dados.analises).map(d => ['analises', d]), ...itens().filter(i => i.temFoto).map(d => ['itens', d])];
+function espaco() {
+  const l = comFoto(); if (!l.length) return 'Nenhuma foto guardada ainda.';
+  if (l.some(([, d]) => !d.kb)) return 'Medindo as fotos.';
+  const mb = l.reduce((s, [, d]) => s + d.kb, 0) / 1024, pct = mb / LIMITE_MB * 100, n = (v, c) => v.toLocaleString('pt-BR', { maximumFractionDigits: c });
+  return `${l.length} ${l.length === 1 ? 'foto ocupa' : 'fotos ocupam'} ${mb < .1 ? 'menos de 0,1' : n(mb, 1)} MB, ${pct < 1 ? 'menos de 1' : n(pct, 0)}% do espaço grátis do Firebase.${pct >= 80 ? ' Está enchendo: apague as fotos de que não precisa mais.' : ''}`;
+}
+/** Fotos salvas antes do medidor não têm o tamanho anotado: lê cada uma uma vez e anota. */
+let medindo = false;
+async function medirFotos() {
+  if (medindo) return; medindo = true;
+  for (const [c, d] of comFoto().filter(([, d]) => !d.kb)) { const f = await S.ler('fotos', d.id); if (f?.img && S.dados[c][d.id]) S.salvar(c, d.id, { kb: kbDe(f.img) }); }
+  const p = $('#espaco'); if (p) p.textContent = espaco().replace('Medindo as fotos.', 'Não consegui medir as fotos agora. Tente com internet.'); medindo = false;
+}
 let resLojas = '';                      // resultado do último teste das lojas: continua na tela quando ela é redesenhada
 function telaAjustes() {
   const c = chaves(), rob = S.dados.config.robo, lixo = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
@@ -340,8 +357,10 @@ function telaAjustes() {
     <div><button class="pri">Salvar e testar</button></div><p id="rLojas" class="nota" role="status">${esc(resLojas)}</p></form></section>
   <section class="sec"><h2>Cômodos</h2><div id="edC" class="pilha" style="gap:8px">${ed(comodos(), 'comodos')}</div><div class="linha"><button class="peq" data-a="mais" data-k="edC">Adicionar cômodo</button><button class="pri peq" data-a="salvarGeral">Salvar</button></div></section>
   <section class="sec"><h2>Tipos</h2><div id="edT" class="pilha" style="gap:8px">${ed(tipos(), 'tipos')}</div><div class="linha"><button class="peq" data-a="mais" data-k="edT">Adicionar tipo</button><button class="pri peq" data-a="salvarGeral">Salvar</button></div></section>
+  <section class="sec"><h2>Espaço das fotos</h2><p id="espaco">${espaco()}</p></section>
   <section class="sec"><h2>Aplicativo</h2><p id="versao">${window.Android ? 'Versão ' + esc(Android.version()) : 'A busca nas lojas funciona no app Android.'}</p><div class="linha">${window.Android ? '<button data-a="atualizarApp">Procurar atualização</button>' : `<a href="https://github.com/${REPO}/releases/latest/download/ComprasDoApe.apk">Baixar o app Android</a>`}<button data-a="backup">Baixar backup</button></div></section>
   <section class="sec" style="border:0"><p class="nota">${S.demo ? 'Você está vendo dados de exemplo.' : 'Conta: ' + esc(S.usuario?.email)}</p><div><button class="perigo" data-a="sair">${S.demo ? 'Sair da demonstração' : 'Sair da conta'}</button></div></section>`;
+  if (comFoto().some(([, d]) => !d.kb)) medirFotos();
   $('#fIA').onsubmit = e => {
     e.preventDefault(); const f = new FormData(e.target), nova = String(f.get('gemini')).replace(/\s+/g, ''), k = nova || chaveIA(); if (!k) return avisar('Cole a chave do Gemini.');
     comEspera(e.submitter, 'Testando', async () => { await IA.testarChave(k); local.por('gemini', k); if (!S.demo) S.salvar('config', 'chaves', { gemini: f.get('robo') ? k : null }); e.target.reset(); document.activeElement?.blur(); avisar('A IA está funcionando.'); telaAjustes(); });

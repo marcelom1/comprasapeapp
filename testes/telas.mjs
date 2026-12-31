@@ -50,6 +50,14 @@ await pg.click('#nav [data-t=fotos]'); const [esc] = await Promise.all([pg.waitF
 await pg.click('#pOk'); await pg.waitForSelector('.sug'); assert.equal(await pg.locator('.sug').count(), 2); assert.equal(await pg.locator('.marca').count(), 1); assert.equal(await pg.locator('.sug h3 b').count(), 0, 'o texto da IA não vira HTML');
 await ate(() => Object.values(globalThis.__docs.sugestoes).every(s => s.ofertas?.length), 'buscar parecidos'); assert.equal(Object.keys(await doc('itens')).length, 1, 'nada entra na lista sozinho');
 assert.ok(globalThis.fotos[0].contents[0].parts[0].inline_data.data.length > 1000);
+{ // foto em WebP, tamanho anotado e medidor em Ajustes (inclusive para foto antiga, sem o tamanho)
+  const part = globalThis.fotos[0].contents[0].parts[0].inline_data, [idF, f] = Object.entries(await doc('fotos'))[0], kb = (await doc('analises', idF)).kb;
+  assert.equal(part.mime_type, 'image/webp'); assert.ok(!part.data.includes(',')); assert.ok(f.img.startsWith('data:image/webp')); assert.equal(kb, Math.max(1, Math.round(f.img.length / 1024)));
+  await pg.click('[data-a=fechar]'); await pg.click('#nav [data-t=ajustes]'); assert.match(await pg.textContent('#espaco'), /^1 foto ocupa menos de 0,1 MB, menos de 1% do espaço grátis/);
+  await pg.click('#nav [data-t=lista]'); await pg.evaluate(async id => { const fb = await import('/vendor/firebase.js'), d = { ...globalThis.__docs.analises[id] }; delete d.kb; await fb.setDoc(fb.doc(0, 'analises', id), d); }, idF); await pg.waitForTimeout(100);
+  await pg.click('#nav [data-t=ajustes]'); await ate(() => Object.values(globalThis.__docs.analises)[0].kb > 0 && /1 foto ocupa/.test(document.querySelector('#espaco')?.textContent), 'medir a foto antiga'); assert.equal((await doc('analises', idF)).kb, kb);
+  await pg.click('#nav [data-t=fotos]'); await pg.click('[data-a=analise]'); await pg.waitForSelector('.sug');
+}
 await pg.locator('[data-a=aprovar]').first().click(); await ate(() => Object.keys(globalThis.__docs.itens).length === 2 && Object.keys(globalThis.__docs.sugestoes).length === 1, 'aprovar');
 await pg.click('[data-a=verSug]'); await pg.locator('[data-a=aprovarCom]').first().click(); await ate(() => Object.keys(globalThis.__docs.itens).length === 3, 'aprovar com oferta'); assert.ok(Object.values(await doc('itens')).some(i => i.escolhida));
 // voltar do Android, apagar item e sair
