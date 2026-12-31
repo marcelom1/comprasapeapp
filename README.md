@@ -10,6 +10,7 @@ e um **app Android** que se atualiza sozinho.
 - **Lista** por cômodo ou por tipo, com foto, preço máximo, prioridade e quantidade.
 - **Cadastro por foto**: a IA separa os itens de um ambiente e busca parecidos. Eles ficam em **Fotos**, fora da lista, até você aprovar.
 - **Busca de preços** no Mercado Livre, na Shopee e em outras lojas brasileiras, com conferência da IA para tirar peças e acessórios.
+- **Acompanhar pelo link**: na loja, use Compartilhar e escolha o Compras do Apê, ou cole o link no item.
 - **Atualização semanal** automática, com histórico e aviso de queda de preço dentro do app.
 - Abre sem internet e tem uma demonstração com dados inventados (`?demo`).
 
@@ -19,6 +20,8 @@ e um **app Android** que se atualiza sozinho.
 |---|---|---|
 | Mercado Livre | API oficial de catálogo | não mostra anúncios fora do catálogo |
 | Shopee | API oficial de afiliados | depende da aprovação do cadastro de afiliado |
+| Americanas, Telhanorte, Compra Certa, Brastemp, Consul, Electrolux | busca pública da própria loja (plataforma VTEX), sem chave | só entram lojas cujo robots.txt permite; ver `js/lojas.js` |
+| Qualquer loja, pelo link | lê o preço que a página publica (JSON-LD), só do produto que você escolheu | lojas que bloqueiam ou pedem para robôs não lerem ficam de fora |
 | Outras lojas | Google Shopping do Brasil, pela SerpApi | plano grátis de 250 buscas por mês; o robô usa toda semana com até 25 itens; acima disso, a cada 15 dias |
 
 A IA (Gemini) nunca informa preço: só lê fotos, entende pedidos e confere títulos. Frete, cupom e Pix podem mudar o valor na loja.

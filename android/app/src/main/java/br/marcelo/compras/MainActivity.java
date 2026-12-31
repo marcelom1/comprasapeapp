@@ -56,7 +56,22 @@ public class MainActivity extends Activity {
             try { web.clearCache(true); } catch (Exception ignored) { }
             pr.edit().putString("ver", version()).apply();
         }
+        if (saved == null) receber(getIntent());
         load(BASE);
+    }
+
+    /** Link que outro app mandou por "Compartilhar"; a página busca em compartilhado(). */
+    private volatile String recebido;
+    private void receber(Intent i) {
+        if (i == null || !Intent.ACTION_SEND.equals(i.getAction()) || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        CharSequence t = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        if (t != null && t.length() > 0) recebido = t.length() > 2000 ? t.subSequence(0, 2000).toString() : t.toString();
+    }
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i); receber(i);
+        if (recebido != null && jsReady) js("window.onCompartilhado && onCompartilhado()");
     }
 
     private boolean night;
@@ -302,31 +317,48 @@ public class MainActivity extends Activity {
     }
 
     private final java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
-    // só as lojas usadas em js/precos.js
-    private static final java.util.List<String> LOJAS = java.util.Arrays.asList("api.mercadolibre.com", "open-api.affiliate.shopee.com.br", "serpapi.com");
+    // só as lojas usadas em js/precos.js e js/lojas.js
+    private static final java.util.List<String> LOJAS = java.util.Arrays.asList("api.mercadolibre.com", "open-api.affiliate.shopee.com.br", "serpapi.com",
+        "www.americanas.com.br", "www.telhanorte.com.br", "www.compracerta.com.br", "www.brastemp.com.br", "www.consul.com.br", "loja.electrolux.com.br");
 
-    private void pedir(String id, String json) {
+    /** Endereço público da internet: nada de rede de casa nem do próprio aparelho. */
+    private static boolean publico(String host) throws Exception {
+        for (java.net.InetAddress a : java.net.InetAddress.getAllByName(host)) {
+            byte[] b = a.getAddress();
+            if (a.isAnyLocalAddress() || a.isLoopbackAddress() || a.isLinkLocalAddress() || a.isSiteLocalAddress() || a.isMulticastAddress()) return false;
+            if (b.length == 16 && (b[0] & 0xfe) == 0xfc) return false;                          // IPv6 de rede interna
+            if (b.length == 4 && (b[0] & 0xff) == 100 && (b[1] & 0xc0) == 64) return false;     // rede da operadora
+        }
+        return true;
+    }
+
+    /** pagina = link que a pessoa escolheu: qualquer site público, só leitura (GET, sem corpo, sem cookies). */
+    private void pedir(String id, String json, boolean pagina) {
         int status = 0; String texto = ""; HttpURLConnection c = null;
         try {
             JSONObject p = new JSONObject(json);
             URL u = new URL(p.getString("url"));
-            if (!"https".equals(u.getProtocol()) || !LOJAS.contains(u.getHost())) throw new Exception("endereço não permitido");
+            if (!"https".equals(u.getProtocol()) || !(pagina ? u.getPort() == -1 && publico(u.getHost()) : LOJAS.contains(u.getHost()))) throw new Exception("endereço não permitido");
             c = (HttpURLConnection) u.openConnection();
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15_000); c.setReadTimeout(30_000);
-            c.setRequestMethod(p.optString("method", "GET"));
+            c.setRequestMethod(pagina ? "GET" : p.optString("method", "GET"));
             JSONObject h = p.optJSONObject("headers");
             if (h != null) for (java.util.Iterator<String> k = h.keys(); k.hasNext(); ) { String n = k.next(); c.setRequestProperty(n, h.getString(n)); }
-            if (!p.isNull("body")) {
+            if (!pagina && !p.isNull("body")) {
                 c.setDoOutput(true);
                 try (OutputStream out = c.getOutputStream()) { out.write(p.getString("body").getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
             }
             status = c.getResponseCode();
-            InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+            // mudou de endereço: devolve para onde, e a página decide se segue
+            if (status >= 300 && status < 400) texto = String.valueOf(c.getHeaderField("Location"));
+            InputStream in = status >= 300 && status < 400 ? null : status >= 400 ? c.getErrorStream() : c.getInputStream();
             if (in != null) {
                 java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream(); byte[] buf = new byte[16384]; int n;
                 while ((n = in.read(buf)) > 0 && b.size() < 4_000_000) b.write(buf, 0, n);
-                in.close(); texto = b.toString("UTF-8");
+                in.close();
+                String tipo = String.valueOf(c.getContentType()).toLowerCase(java.util.Locale.ROOT);
+                texto = b.toString(tipo.contains("iso-8859-1") || tipo.contains("windows-1252") ? "windows-1252" : "UTF-8");
             }
         } catch (Exception e) { status = 0; texto = ""; }
         finally { if (c != null) c.disconnect(); }
@@ -340,7 +372,10 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public String version() { return MainActivity.this.version(); }
         /** Pedido às APIs das lojas. A resposta volta em onHttp(id, status, texto); status 0 = sem resposta. */
-        @JavascriptInterface public void http(String id, String json) { pool.execute(() -> pedir(id, json)); }
+        @JavascriptInterface public void http(String id, String json) { pool.execute(() -> pedir(id, json, false)); }
+        /** Lê a página de um link que a pessoa mandou acompanhar. Em 3xx, o texto é o novo endereço. */
+        @JavascriptInterface public void pagina(String id, String json) { pool.execute(() -> pedir(id, json, true)); }
+        @JavascriptInterface public String compartilhado() { String t = recebido; recebido = null; return t == null ? "" : t; }
         @JavascriptInterface public void saveFile(String name, String text) { MainActivity.this.saveFile(name, text); }
         @JavascriptInterface public void googleSignIn(String webClientId) { MainActivity.this.googleSignIn(webClientId); }
         @JavascriptInterface public boolean canInstall() {

@@ -16,7 +16,9 @@ await pg.addInitScript(() => {
     if (u.pathname === '/products/search') return [200, j({ results: [{ id: 'MLB1', name: q + ' modelo A' }, { id: 'MLB2', name: q + ' modelo B' }] })];
     if (/items$/.test(u.pathname)) return [200, j({ results: [{ price: u.pathname.includes('MLB1') ? window.__preco || 500 : 650.5, condition: 'new', currency_id: 'BRL' }] })];
     return [404, '{}']; };
-  window.Android = { version: () => '1.0.1', ready() {}, googleSignIn() { setTimeout(() => onGoogleToken('tok'), 5); }, http(id, s) { const p = JSON.parse(s); (window.__http ||= []).push(p.url); setTimeout(() => onHttp(id, ...resp(p)), 5); } };
+  window.Android = { version: () => '1.0.1', ready() {}, googleSignIn() { setTimeout(() => onGoogleToken('tok'), 5); }, http(id, s) { const p = JSON.parse(s); (window.__http ||= []).push(p.url); setTimeout(() => onHttp(id, ...resp(p)), 5); },
+    pagina(id, s) { const u = new URL(JSON.parse(s).url); setTimeout(() => onHttp(id, ...(u.pathname === '/robots.txt' ? [404, ''] : u.hostname === 'www.fechada.com.br' ? [403, ''] : [200, '<meta property="og:site_name" content="Loja Boa"><script type="application/ld+json">{"@type":"Product","name":"Pendente de vidro <b>âmbar</b>","image":"https://img.lojaboa.com.br/a.jpg","offers":{"price":"199.90","priceCurrency":"BRL"}}</script>'])), 5); },
+    compartilhado() { const t = window.__link || ''; window.__link = ''; return t; } };
 });
 await pg.route('https://generativelanguage.googleapis.com/**', async r => {
   const t = r.request().postData() || '', foto = t.includes('inline_data');
@@ -60,6 +62,21 @@ assert.ok(globalThis.fotos[0].contents[0].parts[0].inline_data.data.length > 100
 }
 await pg.locator('[data-a=aprovar]').first().click(); await ate(() => Object.keys(globalThis.__docs.itens).length === 2 && Object.keys(globalThis.__docs.sugestoes).length === 1, 'aprovar');
 await pg.click('[data-a=verSug]'); await pg.locator('[data-a=aprovarCom]').first().click(); await ate(() => Object.keys(globalThis.__docs.itens).length === 3, 'aprovar com oferta'); assert.ok(Object.values(await doc('itens')).some(i => i.escolhida));
+// link: vem do Compartilhar, cria o item e acompanha; depois entra em item que já existe; loja fechada explica
+{
+  await pg.evaluate(() => onAndroidBack()); const antes = Object.keys(await doc('itens')).length;
+  await pg.evaluate(() => { window.__link = 'Olha: https://www.lojaboa.com.br/pendente?utm_source=x'; onCompartilhado(); }); await pg.waitForSelector('#fLink'); assert.equal(await pg.locator('#folha .oferta b').count(), 1, 'o título da página não vira HTML');
+  await pg.selectOption('#fLink [name=item]', ''); await pg.fill('#fLink [name=nome]', 'Pendente'); await pg.click('#fLink .pri'); await pg.waitForSelector('#folha .oferta.minha');
+  const n = Object.values(await doc('itens')).find(i => i.nome === 'Pendente'), idN = Object.entries(await doc('itens')).find(([, i]) => i.nome === 'Pendente')[0]; assert.equal(Object.keys(await doc('itens')).length, antes + 1);
+  assert.deepEqual(n.links, ['https://www.lojaboa.com.br/pendente']); assert.equal(n.escolhida.preco, 199.9); assert.equal(n.melhor.loja, 'Loja Boa');
+  await pg.click('[data-a=buscar]'); await ate(() => Object.values(globalThis.__docs.itens).find(i => i.nome === 'Pendente').melhor && !document.querySelector('[data-a=buscar]').disabled, 'buscar com link'); assert.equal((await doc('itens', idN)).escolhida.preco, 199.9);
+  if (process.env.FOTO) await pg.screenshot({ path: process.env.FOTO + '1.png' });
+  await pg.locator('.oferta.minha [data-a=escolher]').click(); await ate(() => { const i = Object.values(globalThis.__docs.itens).find(i => i.nome === 'Pendente'); return !i.links.length && !i.escolhida; }, 'deixar de acompanhar');
+  await pg.click('#folha [data-a=link]'); await pg.fill('#perg [name=u]', 'https://www.fechada.com.br/x'); await pg.click('#pOk'); await ate(() => /fechada\.com\.br bloqueia a leitura/.test(document.querySelector('#folha')?.textContent), 'explicar a loja fechada'); await pg.click('#folha .linha [data-a=fechar]');
+  await pg.evaluate(() => { window.__link = 'https://www.lojaboa.com.br/pendente'; onCompartilhado(); }); await pg.waitForSelector('#fLink'); if (process.env.FOTO) await pg.screenshot({ path: process.env.FOTO + '2.png' }); await pg.selectOption('#fLink [name=item]', idN); await pg.click('#fLink .pri'); await ate(() => Object.values(globalThis.__docs.itens).find(i => i.nome === 'Pendente').links.length === 1, 'link em item que já existe');
+  const p = await pg.evaluate(() => { const f = Android.pagina; delete Android.pagina; document.querySelector('#folha [data-a=link]').click(); const t = document.querySelector('#aviso').textContent; Android.pagina = f; return t; }); assert.match(p, /Atualize o app/);
+  await pg.click('[data-a=fechar]'); await pg.evaluate(async id => { const fb = await import('/vendor/firebase.js'); await fb.deleteDoc(fb.doc(0, 'itens', id)); }, idN);
+}
 // voltar do Android, apagar item e sair
 assert.equal(await pg.evaluate(() => onAndroidBack()), true); await pg.click('#nav [data-t=lista]'); await pg.click('#lst .item'); await pg.click('[data-a=editar]'); await pg.click('[data-a=apagarItem]'); await pg.click('#pOk'); await ate(() => Object.keys(globalThis.__docs.itens).length === 2, 'apagar');
 await pg.click('#nav [data-t=ajustes]'); await pg.click('[data-a=sair]'); await pg.waitForSelector('#login:not([hidden])');

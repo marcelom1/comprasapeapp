@@ -3,7 +3,7 @@
 // As chaves das lojas ele lê do banco (config/chaves), onde o app as salvou. Sem dependências: só o Node.
 // Os registros do GitHub não mostram nomes de itens, preços nem chaves.
 import { createSign } from 'node:crypto';
-import { buscarOfertas, consolidar, fontesProntas, FONTES } from '../js/precos.js';
+import { buscarOfertas, consolidar, conferirCom, fontesProntas, resumirErros } from '../js/precos.js';
 import { conferirOfertas } from '../js/ia.js';
 
 const MAX_GOOGLE = 110;      // buscas do Google Shopping por passada: com lista grande, passa a cada 15 dias para caber no plano grátis
@@ -40,24 +40,23 @@ export async function abrirBanco(conta, rede = fetch) {
 }
 
 // ---------------- a passada ----------------
-const http = async ({ url, method = 'GET', headers = {}, body = null }) => { const r = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(30000) }); return { status: r.status, texto: await r.text() }; };
+const http = async ({ url, method = 'GET', headers = {}, body = null }) => { const r = await fetch(url, { method, headers, body, redirect: 'manual', signal: AbortSignal.timeout(30000) }); return { status: r.status, texto: r.status >= 300 && r.status < 400 ? r.headers.get('location') || '' : await r.text() }; };
 export const semanaPar = d => Math.floor((Date.parse(d + 'T12:00:00Z') / 864e5 + 3) / 7) % 2 === 0;
 
 export async function passar(banco, { hoje, espera = 1200, rede = http, conferir = conferirOfertas, log = console.log }) {
-  const chaves = await banco.ler('config', 'chaves') || {}, prontas = fontesProntas(chaves);
+  const chaves = await banco.ler('config', 'chaves') || {}, prontas = fontesProntas(chaves, { diretas: true });
   const fim = async r => { await banco.gravar([{ col: 'config', id: 'robo', dados: { ultima: new Date().toISOString(), itens: 0, quedas: 0, erro: null, ...r } }]); return r; };
-  if (!prontas.length) { log('Nenhuma loja cadastrada.'); return fim({ erro: 'Faltam as chaves das lojas em Ajustes.' }); }
   const itens = (await banco.listar('itens')).filter(i => i.status !== 'comprado').sort((a, b) => (a.prioridade || 2) - (b.prioridade || 2));
   const comGoogle = prontas.includes('google') && (itens.length <= TODA_SEMANA || semanaPar(hoje));
   const outras = prontas.filter(f => f !== 'google'), respondeu = new Set();
   let feitos = 0, quedas = 0, google = 0, semResposta = 0; const erros = {};
   for (const [n, item] of itens.entries()) {
-    const fontes = prontas.filter(f => f !== 'google' || ((comGoogle || outras.every(o => erros[o] && !respondeu.has(o))) && google < MAX_GOOGLE));   // se as outras lojas falham, o Google cobre
+    const fontes = prontas.filter(f => f !== 'google' || ((comGoogle || (outras.some(o => erros[o]) && !outras.some(o => respondeu.has(o)))) && google < MAX_GOOGLE));   // se as outras lojas falham, o Google cobre
     if (fontes.includes('google')) google++;
     try {
-      const res = await buscarOfertas(item, chaves, { http: rede, fontes });
+      const res = await buscarOfertas(item, chaves, { http: rede, fontes, diretas: true });
       Object.assign(erros, res.erros); res.ok.forEach(f => respondeu.add(f));
-      if (chaves.gemini && res.ofertas.length) res.ofertas = await conferir(chaves.gemini, item, res.ofertas).catch(() => res.ofertas);
+      if (chaves.gemini && res.ofertas.length) res.ofertas = await conferirCom(l => conferir(chaves.gemini, item, l), res.ofertas).catch(() => res.ofertas);
       const g = consolidar(item, await banco.ler('ofertas', item.id), res, hoje);
       if (!g.item) semResposta++;
       else {
@@ -73,8 +72,9 @@ export async function passar(banco, { hoje, espera = 1200, rede = http, conferir
     } catch (e) { semResposta++; log(`Item ${n + 1}: ${e.message}`); }
     await pausa(espera);
   }
-  const lista = Object.entries(erros).map(([f, m]) => `${FONTES[f]} ${m}`);
-  log(`${feitos} de ${itens.length} itens atualizados, quedas de preço: ${quedas}, sem resposta: ${semResposta}. ${lista.join('. ')}`);
+  // o endereço dos links é da pessoa: vai para o app, nunca para o registro
+  const lista = resumirErros(erros), semLink = resumirErros({ ...erros, link: erros.link && 'um link não respondeu' });
+  log(`${feitos} de ${itens.length} itens atualizados, quedas de preço: ${quedas}, sem resposta: ${semResposta}. ${semLink.join('. ')}`);
   return fim({ itens: feitos, quedas, erro: lista.length ? lista.join('. ') + '.' : null });
 }
 

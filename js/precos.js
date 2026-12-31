@@ -4,16 +4,24 @@
 // Fontes:
 //   ml      Mercado Livre, pela API oficial de catálogo (a busca de anúncios é fechada para terceiros)
 //   shopee  Shopee Brasil, pela API oficial de afiliados
+//   lojas diretas (js/lojas.js): Americanas, Telhanorte e outras, sem chave
+//   link    páginas que a pessoa mandou acompanhar
 //   google  as outras lojas (Magalu, Casas Bahia, Amazon.com.br...), pelo Google Shopping do Brasil via SerpApi
 //
 // http({url, method, headers, body}) => {status, texto}   (o app usa a parte nativa; o robô usa o fetch do Node)
 
-export const FONTES = { ml: 'Mercado Livre', shopee: 'Shopee', google: 'Outras lojas' };
+import { DIRETAS, ErroFonte, seguro, semAcento, buscarDireta, lerLink, acharLink } from './lojas.js';
+export { semAcento, acharLink };
+
+export const FONTES = { ml: 'Mercado Livre', shopee: 'Shopee', google: 'Outras lojas', link: 'Link', ...Object.fromEntries(DIRETAS.map(d => [d.id, d.nome])) };
+export const listaDiretas = () => DIRETAS.map(d => d.nome).join(', ').replace(/, ([^,]*)$/, ' e $1');
+export const ehDireta = f => DIRETAS.some(d => d.id === f);
 export const DIAS_VALIDADE = 21;           // oferta de uma fonte que não respondeu continua valendo por este tempo
 
 export const temChaves = c => fontesProntas(c).length > 0;
-export function fontesProntas(c = {}) {
-  const r = [];
+/** diretas: true = quem chama consegue falar com as lojas que não pedem chave (o robô, e o app Android novo) */
+export function fontesProntas(c = {}, { diretas = false } = {}) {
+  const r = diretas ? DIRETAS.map(d => d.id) : [];
   if (c.mlId && c.mlSegredo) r.push('ml');
   if (c.shopeeId && c.shopeeSegredo) r.push('shopee');
   if (c.serpapi) r.push('google');
@@ -21,7 +29,6 @@ export function fontesProntas(c = {}) {
 }
 
 // ---------------- texto ----------------
-export const semAcento = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const VAZIAS = new Set('de da do das dos com sem para por em no na e ou a o as os um uma ate tipo cor novo nova'.split(' '));
 export const palavras = s => (semAcento(s).match(/[a-z0-9]+/g) || []).filter(p => !VAZIAS.has(p) && (p.length > 1 || /\d/.test(p)));
 const raiz = p => p.length > 4 ? p.replace(/(oes|aes)$/, 'ao').replace(/s$/, '') : p;
@@ -82,7 +89,6 @@ export const mesma = (o, e) => !!(o && e && o.fonte === e.fonte && String(o.id) 
 
 // ---------------- fontes ----------------
 const lerJson = r => { try { return JSON.parse(r.texto); } catch { return {}; } };
-class ErroFonte extends Error {}
 
 /** O motivo que o Mercado Livre deu, com o código dele, para saber o que corrigir. */
 function recusaML(status, j) {
@@ -170,21 +176,50 @@ async function buscarGoogle(item, c, http) {
     frete: /gr[aá]tis/i.test(x.delivery || '') ? 'gratis' : null,
   }));
 }
-const seguro = u => /^https?:\/\//.test(u || '') ? u.replace(/^http:/, 'https:') : null;
 const BUSCAR = { ml: buscarML, shopee: buscarShopee, google: buscarGoogle };
 
 /**
  * Busca o item nas fontes pedidas.
  * @returns {{ofertas: Array, ok: string[], erros: Object}}  ok = fontes que responderam; erros = {fonte: motivo}
  */
-export async function buscarOfertas(item, chaves, { http, fontes } = {}) {
-  const usar = fontesProntas(chaves).filter(f => !fontes || fontes.includes(f));
-  const ok = [], erros = {};
+export async function buscarOfertas(item, chaves, { http, fontes, diretas = false } = {}) {
+  const usar = fontesProntas(chaves, { diretas }).filter(f => !fontes || fontes.includes(f));
+  const ok = [], erros = {}, faltou = [], links = diretas ? item.links || [] : [];
   const listas = await Promise.all(usar.map(async f => {
-    try { const l = await BUSCAR[f](item, chaves, http); ok.push(f); return l; }
+    try { const d = DIRETAS.find(x => x.id === f), l = d ? await buscarDireta(d, item, http) : await BUSCAR[f](item, chaves, http); if (!l) return []; ok.push(f); return l; }
     catch (e) { erros[f] = e instanceof ErroFonte ? e.message : 'não respondeu (confira a internet)'; return []; }
   }));
-  return { ofertas: filtrar(item, listas.flat()), ok, erros };
+  // links escolhidos pela pessoa: não passam pelo filtro, porque ela já disse que é este o produto
+  const deLinks = (await Promise.all(links.map(async url => {
+    try { return { ...await lerLink(url, http), fonte: 'link', id: url }; }
+    catch (e) { faltou.push(url); erros.link = [erros.link, `${siteDe(url)} ${e instanceof ErroFonte ? e.message : 'não respondeu'}`].filter(Boolean).join('; '); return null; }
+  }))).filter(Boolean);
+  if (deLinks.length) ok.push('link');
+  // a mesma oferta pode vir da loja e do Google: fica a da loja
+  const achadas = filtrar(item, listas.flat()), chave = o => semAcento(o.loja).split(',')[0].trim() + '|' + Math.round(o.preco), deLoja = new Set(achadas.filter(o => ehDireta(o.fonte)).map(chave));
+  return { ofertas: [...deLinks, ...achadas.filter(o => o.fonte !== 'google' || !deLoja.has(chave(o)))].sort((a, b) => a.preco - b.preco), ok, erros, faltou };
+}
+
+const siteDe = url => new URL(url).hostname.replace(/^www\./, '');
+/** Lê um link que a pessoa mandou acompanhar. Produto do catálogo do Mercado Livre vai pela API oficial. */
+export async function lerOferta(url, chaves, http) {
+  const ml = /mercadoli[vb]re\.com/.test(siteDe(url)) && /\/p\/(MLB\d+)/i.exec(url)?.[1]?.toUpperCase();
+  try {
+    if (!ml || !chaves?.mlId || !chaves?.mlSegredo) return await lerLink(url, http);
+    const h = { Authorization: 'Bearer ' + await tokenML(chaves, http), Accept: 'application/json' }, p = lerJson(await http({ url: `https://api.mercadolibre.com/products/${ml}`, headers: h }));
+    const l = await buscarML({ nome: p.name || 'x', escolhida: { fonte: 'ml', id: ml, titulo: p.name, img: p.pictures?.[0]?.url } }, chaves, http), o = l.find(x => x.id === ml);
+    if (!o) throw new ErroFonte('está sem estoque'); return o;
+  } catch (e) { throw new Error(`${ml ? 'O Mercado Livre' : 'O site ' + siteDe(url)} ${e instanceof ErroFonte ? e.message : 'não respondeu. Confira a internet e tente de novo'}.`); }
+}
+/** A IA confere o que veio das buscas, nunca o link que a pessoa escolheu. */
+export async function conferirCom(f, ofertas) {
+  const links = ofertas.filter(o => o.fonte === 'link'), resto = ofertas.filter(o => o.fonte !== 'link');
+  return [...links, ...await f(resto)].sort((a, b) => a.preco - b.preco);
+}
+/** Junta as lojas que falharam pelo mesmo motivo: "Brastemp e Consul: não respondeu". */
+export function resumirErros(erros) {
+  const g = new Map(); for (const [f, m] of Object.entries(erros || {})) if (m) g.set(m, [...(g.get(m) || []), f]);
+  return [...g].map(([m, fs]) => `${fs.map(f => FONTES[f] || f).join(', ').replace(/, ([^,]*)$/, ' e $1')}: ${m}`);
 }
 
 // ---------------- o que gravar ----------------
@@ -198,7 +233,7 @@ export function consolidar(item, antes, res, hoje) {
   const respondeu = new Set(res.ok);
   const novas = res.ofertas.map(o => ({ ...o, em: hoje }));
   // fonte que não respondeu desta vez: mantém o que ela tinha, enquanto não ficar velho
-  const mantidas = (antes?.lista || []).filter(o => !respondeu.has(o.fonte) && o.em && dias(o.em, hoje) <= DIAS_VALIDADE);
+  const mantidas = (antes?.lista || []).filter(o => (!respondeu.has(o.fonte) || res.faltou?.includes(o.id)) && (o.fonte !== 'link' || item.links?.includes(o.id)) && o.em && dias(o.em, hoje) <= DIAS_VALIDADE);
   const lista = [...novas, ...mantidas].sort((a, b) => a.preco - b.preco).slice(0, 24);
   const oferta = { lista, em: respondeu.size ? hoje : (antes?.em || null), erros: res.erros || {} };
   if (!respondeu.size) return { oferta, item: null, ponto: null, aviso: null };

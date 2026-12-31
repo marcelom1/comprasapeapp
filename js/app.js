@@ -43,23 +43,26 @@ async function comEspera(botao, texto, fn) {
 // ================= rede (a parte nativa busca nas lojas; o navegador comum é barrado por elas) =================
 const pedidos = new Map();
 window.onHttp = (id, status, texto) => { const p = pedidos.get(id); pedidos.delete(id); p?.(status ? { status, texto } : null); };
-async function http({ url, method = 'GET', headers = {}, body = null }) {
+async function http({ url, method = 'GET', headers = {}, body = null, pagina = false }) {
   if (window.Android?.http) {
-    const id = S.novoId();
-    const r = await new Promise(ok => { pedidos.set(id, ok); setTimeout(() => window.onHttp(id, 0, ''), 40000); Android.http(id, JSON.stringify({ url, method, headers, body })); });
+    const id = S.novoId(), p = JSON.stringify({ url, method, headers, body });
+    const r = await new Promise(ok => { pedidos.set(id, ok); setTimeout(() => window.onHttp(id, 0, ''), 40000); pagina ? Android.pagina(id, p) : Android.http(id, p); });
     if (!r) throw new Error('sem resposta'); return r;
   }
   const r = await fetch(url, { method, headers, body }); return { status: r.status, texto: await r.text() };
 }
 
 // ================= busca de preços =================
+/** O app a partir da versão 1.0.3 fala com as lojas que não pedem chave e abre links. */
+const diretas = () => !!window.Android?.pagina;
+const podeBuscar = () => !S.demo && (diretas() || P.temChaves(chaves()));
 /** Agentes de busca e de validação: acha nas lojas, tira o que não serve e confere com a IA. */
 async function procurar(item, fontes) {
   if (S.demo) { await new Promise(r => setTimeout(r, 500)); throw new Error('Na demonstração os preços são inventados. Entre com sua conta para buscar de verdade.'); }
-  if (!P.temChaves(chaves())) throw new Error('Cadastre as chaves das lojas em Ajustes para buscar preços.');
-  const r = await P.buscarOfertas(item, chaves(), { http, fontes });
-  if (!r.ok.length) throw new Error('Nenhuma loja respondeu. ' + Object.entries(r.erros).map(([f, m]) => `${P.FONTES[f]} ${m}`).join('. ') + '.');
-  if (chaveIA()) r.ofertas = await IA.conferirOfertas(chaveIA(), item, r.ofertas).catch(() => r.ofertas);
+  if (!podeBuscar()) throw new Error(window.Android ? 'Atualize o app em Ajustes, ou cadastre as chaves das lojas.' : 'A busca de preços funciona no app Android.');
+  const r = await P.buscarOfertas(item, chaves(), { http, fontes, diretas: diretas() });
+  if (!r.ok.length) throw new Error('Nenhuma loja respondeu. ' + P.resumirErros(r.erros).join('. ') + '.');
+  if (chaveIA()) r.ofertas = await P.conferirCom(l => IA.conferirOfertas(chaveIA(), item, l), r.ofertas).catch(() => r.ofertas);
   return r;
 }
 async function atualizarItem(id) {
@@ -116,6 +119,7 @@ function desenhar() {
   if (tela === 'ajustes' && $('#t-ajustes').contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
   ({ inicio: telaInicio, lista: telaLista, fotos: telaFotos, ajustes: telaAjustes })[tela]();
   if (folha?.redesenha) folha.redesenha();
+  if (!olhouLink || recebido) { olhouLink = true; setTimeout(window.onCompartilhado, 0); }
 }
 function ir(t) { tela = t; desenhar(); scrollTo(0, 0); }
 
@@ -189,17 +193,17 @@ async function novaFoto(camera) {
       S.salvar('sugestoes', `${id}-${k}`, { ...a, analise: id, ordem: k + 1, mini: a.caixa ? reduzir(base, 240, .76, areaDoItem(a.caixa, base.naturalWidth, base.naturalHeight)) : null }, true);
     });
     abrirAnalise(id);
-    if (P.temChaves(chaves())) buscarSugestoes(id);
+    if (podeBuscar()) buscarSugestoes(id);
   } catch (e) { fecharFolha(); avisar(e.message); }
 }
-/** Busca parecidos para cada item da foto. Poupa o Google Shopping: só usa se as outras não acharem. */
+/** Busca parecidos para cada item da foto. Poupa o Google Shopping: só usa se as outras acharem pouco. */
 async function buscarSugestoes(analise) {
   for (const s of sugestoesDe(analise)) {
     if (!S.dados.sugestoes[s.id] || s.ofertas?.length) continue;
     try {
-      const prontas = P.fontesProntas(chaves()), sem = prontas.filter(f => f !== 'google');
+      const prontas = P.fontesProntas(chaves(), { diretas: diretas() }), sem = prontas.filter(f => f !== 'google');
       let r = sem.length ? await procurar(s, sem).catch(() => null) : null;
-      if (!r?.ofertas.length && prontas.includes('google')) r = await procurar(s, ['google']);
+      if ((r?.ofertas.length || 0) < 4 && prontas.includes('google')) { const g = await procurar(s, ['google']).catch(e => { if (!r) throw e; return { ofertas: [] }; }); r = { ofertas: [...(r?.ofertas || []), ...g.ofertas].sort((a, b) => a.preco - b.preco) }; }
       if (S.dados.sugestoes[s.id]) S.salvar('sugestoes', s.id, { ofertas: (r?.ofertas || []).slice(0, 6), buscado: hoje() });
     } catch (e) { avisar(e.message); return; }
   }
@@ -211,7 +215,7 @@ async function abrirAnalise(id) {
     const l = sugestoesDe(id);
     return `<div class="ambiente"><img src="${esc(imgBoa(foto) || '')}" alt="Foto do ambiente">${l.filter(s => s.caixa).map(s => { const [a, b, c, d] = s.caixa; return `<span class="marca" style="top:${a / 10}%;left:${b / 10}%;height:${(c - a) / 10}%;width:${(d - b) / 10}%"><i>${s.ordem}</i></span>`; }).join('')}</div>
       ${l.length ? `<div>${l.map(s => { const o = s.ofertas?.[0]; return `<article class="sug"><span class="n">${s.ordem}</span><div><h3>${esc(s.nome)}${s.qtd > 1 ? ` (${s.qtd})` : ''}</h3><p class="nota">${esc(nomeDe(comodos(), s.comodo))}. ${esc(s.descricao)}</p>
-        <p class="num">${o ? `Parecido a partir de <b>${preco(o.preco)}</b>, ${esc(o.loja)}` : s.buscado ? 'Nenhum parecido encontrado nas lojas' : P.temChaves(chaves()) && !S.demo ? 'Buscando parecidos' : ''}</p></div>
+        <p class="num">${o ? `Parecido a partir de <b>${preco(o.preco)}</b>, ${esc(o.loja)}` : s.buscado ? 'Nenhum parecido encontrado nas lojas' : podeBuscar() ? 'Buscando parecidos' : ''}</p></div>
         <div class="linha"><button class="pri peq" data-a="aprovar" data-id="${esc(s.id)}">Pôr na lista</button>${s.ofertas?.length ? `<button class="peq" data-a="verSug" data-id="${esc(s.id)}">Ver parecidos</button>` : ''}<button class="perigo peq" data-a="descartar" data-id="${esc(s.id)}">Não quero</button></div></article>`; }).join('')}</div>`
         : '<p>Você já decidiu todos os itens desta foto.</p>'}
       <div><button class="perigo" data-a="apagarAnalise" data-id="${esc(id)}">Apagar esta foto</button></div>`;
@@ -244,7 +248,7 @@ function abrirItem(id) {
   const corpo = () => {
     const i = S.dados.itens[id]; if (!i) return '';
     const m = i.escolhida || i.melhor, dif = i.anterior && i.melhor ? i.melhor.preco - i.anterior : 0, l = of?.lista || [], img = imgBoa(foto) || imgBoa(i.mini);
-    const erros = Object.entries(of?.erros || {}).map(([f, t]) => `${P.FONTES[f]} ${t}`);
+    const erros = P.resumirErros(of?.erros);
     return `${img ? `<img class="fotog" ${foto ? '' : 'style="max-height:170px"'} src="${esc(img)}" alt="${esc(i.nome)}">` : ''}
       <div class="melhor num">${comprado(i) ? `<span>Comprado${i.compradoEm ? ' em ' + dataBR(i.compradoEm) : ''}</span>${i.pago != null ? `<strong>${reais(i.pago, i.pago % 1)}</strong>` : ''}`
         : m ? `<span>${i.escolhida ? 'A oferta que você escolheu' : 'Melhor preço'}</span><strong>${preco(m.preco)}</strong><span>${esc(m.loja)}, visto em ${dataBR(m.em)}${Math.abs(dif) >= 1 ? `. <span class="${dif < 0 ? 'desceu' : 'subiu'}">${dif < 0 ? 'Caiu' : 'Subiu'} ${reais(Math.abs(dif))}</span>` : ''}</span>${i.escolhida && i.melhor?.preco < m.preco ? `<span class="nota">Há outra por ${preco(i.melhor.preco)}, ${esc(i.melhor.loja)}</span>` : ''}`
@@ -252,7 +256,7 @@ function abrirItem(id) {
       <div class="linha">${comprado(i) ? `<button data-a="desfazer" data-id="${esc(id)}">Voltar para a lista</button>` : `<button class="pri" data-a="buscar" data-id="${esc(id)}">Buscar preços</button><button data-a="comprei" data-id="${esc(id)}">Comprei</button>`}<button class="limpo" data-a="editar" data-id="${esc(id)}">Editar</button></div>
       <dl class="dados"><dt>Cômodo</dt><dd>${esc(nomeDe(comodos(), i.comodo))}</dd><dt>Tipo</dt><dd>${esc(nomeDe(tipos(), i.tipo))}</dd>${i.qtd > 1 ? `<dt>Quantidade</dt><dd>${i.qtd}</dd>` : ''}${i.alvo ? `<dt>Preço máximo</dt><dd class="num">${reais(i.alvo)}</dd>` : ''}<dt>Prioridade</dt><dd>${['', 'Preciso logo', 'Normal', 'Pode esperar'][i.prioridade || 2]}</dd>${i.obs ? `<dt>Detalhes</dt><dd>${esc(i.obs)}</dd>` : ''}</dl>
       ${historico(i, hist)}
-      ${l.length || erros.length ? `<section><h2>Nas lojas</h2>${erros.length ? `<p class="nota">${esc(erros.join('. '))}.</p>` : ''}<p class="nota">Frete, cupom e desconto no Pix podem mudar o valor na loja.</p>
+      ${l.length || erros.length || !comprado(i) ? `<section><h2>Nas lojas</h2>${comprado(i) ? '' : `<div class="linha" style="margin:6px 0 10px"><button class="peq" data-a="link" data-id="${esc(id)}">Acompanhar pelo link</button></div>`}${erros.length ? `<p class="nota">${esc(erros.join('. '))}.</p>` : ''}${l.length ? '<p class="nota">Frete, cupom e desconto no Pix podem mudar o valor na loja.</p>' : ''}
         <div>${(todas ? l : l.slice(0, 6)).map(o => ofertaHtml(o, i)).join('')}</div>${l.length > 6 && !todas ? `<button class="limpo" data-a="todas">Ver todas as ${l.length}</button>` : ''}</section>` : ''}`;
   };
   const red = () => { if (!S.dados.itens[id]) return fecharFolha(); $('.corpo').innerHTML = corpo(); $('#folha h2').textContent = S.dados.itens[id].nome; };
@@ -266,7 +270,7 @@ function abrirItem(id) {
 function ofertaHtml(o, i) {
   const minha = P.mesma(o, i?.escolhida), lk = linkBom(o.link), im = linkBom(o.img);
   return `<article class="oferta ${minha ? 'minha' : ''}">${im ? `<img src="${esc(im)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="mini"></span>'}<span class="t">${esc(o.titulo)}</span>
-    <span class="v num"><b>${preco(o.preco)}</b><span class="nota">${esc(o.loja)}${o.frete === 'gratis' ? ', frete grátis' : ''}${o.em && o.em !== hoje() ? `, visto em ${dataBR(o.em)}` : ''}</span></span>
+    <span class="v num"><b>${preco(o.preco)}</b><span class="nota">${esc(o.loja)}${o.pix ? `, ${preco(o.pix)} no Pix` : ''}${o.frete === 'gratis' ? ', frete grátis' : ''}${o.em && o.em !== hoje() ? `, visto em ${dataBR(o.em)}` : ''}</span></span>
     <span class="linha">${lk ? `<a class="peq" href="${esc(lk)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center">Abrir na loja</a>` : ''}${i && !comprado(i) ? `<button class="limpo peq" data-a="escolher" data-id="${esc(i.id)}" data-f="${esc(o.fonte)}" data-o="${esc(o.id)}">${minha ? 'Deixar de acompanhar' : 'Acompanhar esta'}</button>` : ''}</span></article>`;
 }
 
@@ -300,6 +304,7 @@ function abrirForm(id) {
   let nova = null;                       // imagem escolhida agora
   const op = (l, v) => l.map(x => `<option value="${esc(x.id)}" ${x.id === v ? 'selected' : ''}>${esc(x.nome)}</option>`).join('');
   abrirFolha(id ? 'Editar item' : 'Adicionar item', `<form id="fi" class="pilha">
+    ${id ? '' : '<div><button type="button" class="peq" data-a="link">Usar o link de uma loja</button></div>'}
     ${!id && chaveIA() ? '<div class="pilha" style="gap:8px"><label>Escreva do seu jeito<input name="livre" placeholder="geladeira inox até R$ 4.000" enterkeyhint="go"></label><button type="button" class="peq" data-a="entender" style="justify-self:start">Preencher com a IA</button></div>' : ''}
     <label>Nome<input name="nome" required maxlength="80" value="${esc(i.nome)}" placeholder="Sofá de 3 lugares"></label>
     <label>O que procurar nas lojas<input name="termo" maxlength="120" value="${esc(i.termo)}" placeholder="Igual ao nome, se deixar vazio"></label>
@@ -321,8 +326,47 @@ function abrirForm(id) {
     if (mudou) { S.apagar('ofertas', n); S.apagar('historico', n); }
     if (nova) S.salvar('fotos', n, { img: g }, true);
     avisar(id ? 'Salvo.' : `${nome} entrou na lista.`); abrirItem(n);
-    if ((!id || mudou) && P.temChaves(chaves()) && !S.demo) comEspera($('#folha [data-a=buscar]'), 'Buscando nas lojas', () => atualizarItem(n));
+    if ((!id || mudou) && podeBuscar()) comEspera($('#folha [data-a=buscar]'), 'Buscando nas lojas', () => atualizarItem(n));
   };
+}
+
+// ---- acompanhar pelo link ----
+let olhouLink = false, recebido = null;                     // link que chegou pelo "Compartilhar" do Android e ainda não foi aberto
+window.onCompartilhado = () => { recebido = window.Android?.compartilhado?.() || recebido; if (recebido && !$('#app').hidden && !folha?.trava) { const t = recebido; recebido = null; abrirLink(t); } };
+async function pedirLink(id) {
+  if (S.demo) return avisar('Na demonstração os links ficam desligados.');
+  if (!diretas()) return avisar(window.Android ? 'Atualize o app em Ajustes para acompanhar links.' : 'Os links funcionam no app Android.');
+  const r = await perguntar('Acompanhar pelo link', '<label>Link do produto<input name="u" inputmode="url" autocomplete="off" placeholder="https://" required></label><p class="nota" style="margin-top:10px">Na loja, abra o produto e copie o link. Se preferir, use Compartilhar lá e escolha o Compras do Apê.</p>', 'Ler o preço');
+  if (r) abrirLink(r.u, id);
+}
+async function abrirLink(texto, id) {
+  if (S.demo || !diretas()) return pedirLink(id);
+  const url = P.acharLink(texto); if (!url) return avisar('Não achei um link de produto no que chegou.');
+  abrirFolha('Acompanhar pelo link', '<p role="status">Lendo o preço na loja.</p>'); const eu = folha;
+  let o; try { o = await P.lerOferta(url, chaves(), http); }
+  catch (e) { if (folha === eu) $('.corpo').innerHTML = `<p>${esc(e.message)}</p><p class="nota">O app só acompanha lojas que mostram o preço para leitura automática.</p><div class="linha"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Abrir a página</a><button data-a="fechar">Voltar</button></div>`; return; }
+  if (folha !== eu) return;
+  const l = itens().filter(i => !comprado(i)), nota = i => P.parecido(i.termo || i.nome, o.titulo), prov = id || l.filter(i => nota(i) >= .6).sort((a, b) => nota(b) - nota(a))[0]?.id || '';
+  const op = (x, v) => x.map(k => `<option value="${esc(k.id)}" ${k.id === v ? 'selected' : ''}>${esc(k.nome)}</option>`).join('');
+  $('.corpo').innerHTML = `<div>${ofertaHtml(o)}</div><form id="fLink" class="pilha">
+    <label>Colocar em<select name="item"><option value="">Um item novo</option>${op(l, prov)}</select></label>
+    <div id="novoLink" class="pilha" ${prov ? 'hidden' : ''}><label>Nome<input name="nome" maxlength="80" value="${esc(o.titulo.slice(0, 80))}"></label><div class="dois"><label>Cômodo<select name="comodo">${op(comodos())}</select></label><label>Tipo<select name="tipo">${op(tipos())}</select></label></div></div>
+    <button class="pri">Acompanhar este preço</button></form>`;
+  $('#fLink').item.onchange = e => { $('#novoLink').hidden = !!e.target.value; };
+  $('#fLink').onsubmit = async e => {
+    e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)), n = f.item || S.novoId(), nome = f.nome.trim() || o.titulo.slice(0, 80); e.submitter.disabled = true;
+    if (!f.item) S.salvar('itens', n, { nome, termo: nome, comodo: f.comodo, tipo: f.tipo, alvo: null, qtd: 1, prioridade: 2, obs: '', status: 'falta', criado: Date.now(), por: S.quem(), mini: imgBoa(o.img) }, true);
+    await guardarLink(n, o, !f.item); avisar(`${S.dados.itens[n].nome}: acompanhando em ${o.loja}.`); abrirItem(n);
+  };
+}
+/** Põe a oferta do link entre as do item e passa a acompanhar. */
+async function guardarLink(id, o, novo) {
+  const antes = novo ? null : await S.ler('ofertas', id), i = S.dados.itens[id], d = hoje(), com = { ...o, em: d };
+  const lista = [com, ...(antes?.lista || []).filter(x => !P.mesma(x, o))].sort((a, b) => a.preco - b.preco), m = lista[0];
+  const links = o.fonte === 'link' ? [o.id, ...(i.links || []).filter(x => x !== o.id)].slice(0, 5) : i.links || [];
+  S.salvar('ofertas', id, { lista: lista.slice(0, 24), em: antes?.em || d, erros: antes?.erros || {} }, true);
+  S.salvar('itens', id, { links, escolhida: { ...resumoOferta(o, d), id: o.id, img: o.img || null }, melhor: resumoOferta(m, m.em || d), precoEm: i.precoEm || d });
+  S.salvar('historico', id, { pontos: { [d]: { p: m.preco, l: m.loja, e: o.preco } } });
 }
 
 // ================= ajustes =================
@@ -350,7 +394,7 @@ function telaAjustes() {
   <section class="sec"><h2>Atualização semanal</h2><p>${rob?.ultima ? `O robô passou em ${dataBR(rob.ultima.slice(0, 10))} e atualizou ${rob.itens ?? 0} itens.${rob.erro ? ' ' + esc(rob.erro) : ''}` : 'O robô ainda não rodou. Enquanto isso, atualize por aqui.'}</p><div><button data-a="todos">Atualizar todos agora</button></div></section>
   <section class="sec"><h2>IA (Gemini)</h2><p class="nota">Lê as fotos e confere as ofertas. A chave é grátis e fica só neste aparelho.</p>
     <form id="fIA" class="pilha">${seg('gemini', 'Chave do Gemini', chaveIA())}<label class="linha" style="flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" name="robo" ${c.gemini ? 'checked' : ''}><span>Usar também no robô semanal. Para isso ela fica guardada no seu banco de dados.</span></label><div class="linha"><button class="pri">Salvar e testar</button><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Criar chave grátis</a></div></form></section>
-  <section class="sec"><h2>Lojas</h2><p class="nota">Estas chaves ficam no seu banco de dados, que só a sua conta lê, para o celular e o robô usarem as mesmas.</p>
+  <section class="sec"><h2>Lojas</h2><p>${P.listaDiretas()} são consultadas direto, sem chave.${window.Android && !diretas() ? ' Atualize o app, no fim desta tela, para ligar.' : ''}</p><p class="nota">As outras precisam de chave. Elas ficam no seu banco de dados, que só as contas liberadas leem, para o celular e o robô usarem as mesmas.</p>
     <form id="fLojas" class="pilha"><h3>Mercado Livre</h3><div class="dois"><label>ID do aplicativo<input name="mlId" autocomplete="off" value="${esc(c.mlId)}"></label>${seg('mlSegredo', 'Chave secreta', c.mlSegredo)}</div><a href="https://developers.mercadolivre.com.br/devcenter" target="_blank" rel="noopener">Criar aplicativo no Mercado Livre</a>
     <h3>Shopee</h3><div class="dois"><label>App ID<input name="shopeeId" autocomplete="off" value="${esc(c.shopeeId)}"></label>${seg('shopeeSegredo', 'Senha da API', c.shopeeSegredo)}</div><a href="https://affiliate.shopee.com.br/open_api" target="_blank" rel="noopener">Pedir acesso na Shopee Afiliados</a>
     <h3>Outras lojas</h3>${seg('serpapi', 'Chave da SerpApi', c.serpapi)}<a href="https://serpapi.com/users/sign_up" target="_blank" rel="noopener">Criar conta na SerpApi</a>
@@ -372,9 +416,9 @@ function telaAjustes() {
     const todas = { ...chaves(), ...n }, diz = t => { resLojas = t; const p = $('#rLojas'); if (p) p.textContent = t; };
     diz(''); S.salvar('config', 'chaves', n);
     comEspera(e.submitter, 'Testando', async () => {
-      const prontas = P.fontesProntas(todas); if (!prontas.length) return diz('Salvo. Faltam chaves para testar.');
-      const r = await P.buscarOfertas({ nome: 'Liquidificador', termo: 'liquidificador' }, todas, { http });
-      diz(prontas.map(x => `${P.FONTES[x]}: ${r.erros[x] || 'funcionando'}`).join('. ') + '.');
+      const prontas = P.fontesProntas(todas, { diretas: diretas() }); if (!prontas.length) return diz('Salvo. Faltam chaves para testar.');
+      const r = await P.buscarOfertas({ nome: 'Liquidificador', termo: 'liquidificador' }, todas, { http, diretas: diretas() });
+      diz(P.resumirErros(Object.fromEntries(prontas.map(x => [x, r.erros[x] || 'funcionando']))).join('. ') + '.');
       for (const i of e.target.querySelectorAll('[type=password]')) if (i.value) { i.value = ''; i.placeholder = 'Salva. Digite para trocar'; }
     });
   };
@@ -413,12 +457,13 @@ const ACOES = {
   ir: b => ir(b.dataset.t), novo: () => abrirForm(), fechar: () => fecharFolha(),
   comodo: b => { filtro = { ...filtro, por: 'comodo', valor: b.dataset.id, status: 'falta', busca: '' }; if ($('#busca')) $('#busca').value = ''; ir('lista'); },
   por: b => { filtro.por = b.dataset.v; filtro.valor = ''; telaLista(); }, st: b => { filtro.status = b.dataset.v; telaLista(); }, val: b => { filtro.valor = b.dataset.v; telaLista(); },
+  link: b => pedirLink(b.dataset.id),
   abrir: b => abrirItem(b.dataset.id), editar: b => abrirForm(b.dataset.id), todas: () => folha.todas(),
   buscar: b => comEspera(b, 'Buscando nas lojas', async () => { const r = await atualizarItem(b.dataset.id); avisar(r.achou ? `${r.achou} ofertas encontradas.` : 'Nada encontrado. Tente mudar o que procurar, em Editar.'); }),
   todos: b => atualizarTodos(b),
   comprei: async b => { const i = S.dados.itens[b.dataset.id], v = unitario(i); const r = await perguntar('Quanto você pagou?', `<label>Valor total${i.qtd > 1 ? ` das ${i.qtd} unidades` : ''}<input name="v" inputmode="decimal" value="${v ? (v * (i.qtd || 1)).toFixed(2).replace('.', ',') : ''}"></label>`, 'Comprei'); if (r) { S.salvar('itens', i.id, { status: 'comprado', pago: P.numero(r.v), compradoEm: hoje() }); avisar(`${i.nome} comprado.`); } },
   desfazer: b => S.salvar('itens', b.dataset.id, { status: 'falta', pago: null, compradoEm: null }),
-  escolher: async b => { const i = S.dados.itens[b.dataset.id], alvo = { fonte: b.dataset.f, id: b.dataset.o }; if (P.mesma(alvo, i.escolhida)) return S.salvar('itens', i.id, { escolhida: null }); const o = (await S.ler('ofertas', i.id))?.lista.find(x => P.mesma(x, alvo)); if (o) { S.salvar('itens', i.id, { escolhida: { ...resumoOferta(o, o.em || hoje()), id: o.id, img: o.img || null } }); avisar('O robô vai acompanhar o preço desta oferta.'); } },
+  escolher: async b => { const i = S.dados.itens[b.dataset.id], alvo = { fonte: b.dataset.f, id: b.dataset.o }; if (P.mesma(alvo, i.escolhida)) { S.salvar('itens', i.id, { escolhida: null, ...(alvo.fonte === 'link' ? { links: (i.links || []).filter(x => x !== alvo.id) } : {}) }); return; } const o = (await S.ler('ofertas', i.id))?.lista.find(x => P.mesma(x, alvo)); if (o) { S.salvar('itens', i.id, { escolhida: { ...resumoOferta(o, o.em || hoje()), id: o.id, img: o.img || null } }); avisar('O robô vai acompanhar o preço desta oferta.'); } },
   fotoItem: b => folha.foto(!!b.dataset.c),
   entender: b => comEspera(b, 'Entendendo', async () => { const f = $('#fi'), t = f.livre.value.trim(); if (!t) return f.livre.focus(); const r = await IA.entenderPedido(chaveIA(), t, comodos(), tipos()); for (const k of ['nome', 'termo', 'comodo', 'tipo', 'qtd']) if (r[k]) f[k].value = r[k]; if (r.alvo) f.alvo.value = String(r.alvo).replace('.', ','); }),
   apagarItem: async b => { const id = b.dataset.id; if (!await perguntar('Apagar este item?', '<p>O histórico de preços dele também some. Não dá para desfazer.</p>', 'Apagar')) return; fecharFolha(); for (const c of ['itens', 'ofertas', 'historico', 'fotos']) S.apagar(c, id); for (const a of Object.values(S.dados.avisos)) if (a.item === id) S.apagar('avisos', a.id); avisar('Item apagado.'); },

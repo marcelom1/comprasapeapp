@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { numero, ofertaServe, filtrar, buscarOfertas, consolidar, fontesProntas } from '../js/precos.js';
+import { numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, fontesProntas, resumirErros } from '../js/precos.js';
+import { DIRETAS, acharLink, lerLink, lerPagina, ofertaVtex, robotsPermite } from '../js/lojas.js';
 import { extrairJson } from '../js/ia.js';
 import { passar, abrirBanco, paraFs, deFs, semanaPar } from '../robo/robo.mjs';
 
@@ -121,4 +122,51 @@ test('robô: não deixa a semana passar em branco', async () => {
   assert.deepEqual((({ itens, google }) => ({ itens, google }))(await roda(7, false)), { itens: 7, google: 7 });   // lista pequena: toda semana
   assert.equal((await roda(30, true)).google, 0);                                                                  // lista grande: semana sim, outra não
   assert.equal((await roda(30, false)).google, 29);                                                                // o Mercado Livre falhou no 1º item: o Google cobre os outros
+});
+
+// ---------------- lojas diretas e links ----------------
+const vtex = (o = {}) => ({ productId: '57', productName: 'Lixeira Inox 3L Tramontina', linkText: 'lixeira-inox-3l', items: [{ images: [{ imageUrl: 'http://americanas.vteximg.com.br/arquivos/ids/27287219/a.jpg?v=1' }], sellers: [
+  { sellerId: 'X1', sellerName: 'FRIOPEÇAS', commertialOffer: { Price: 79, IsAvailable: true, AvailableQuantity: 1, Installments: [{ PaymentSystemName: 'Visa', NumberOfInstallments: 1, Value: 79 }, { PaymentSystemName: 'Pix', NumberOfInstallments: 1, Value: 69.52 }] } },
+  { sellerId: '1', sellerName: 'AMERICANAS SA', commertialOffer: { Price: 0, IsAvailable: false, AvailableQuantity: 0 } }] }], ...o });
+test('loja direta: preço à vista, Pix, vendedor e link da própria loja', () => {
+  const o = ofertaVtex(DIRETAS[0], vtex());
+  assert.deepEqual([o.fonte, o.id, o.preco, o.pix, o.loja], ['americanas', '57', 79, 69.52, 'Americanas, FRIOPEÇAS']);
+  assert.equal(o.link, 'https://www.americanas.com.br/lixeira-inox-3l/p'); assert.equal(o.img, 'https://americanas.vteximg.com.br/arquivos/ids/27287219-200-200/a.jpg?v=1');
+  assert.equal(ofertaVtex(DIRETAS[0], vtex({ 'Condição do Item': ['Usado'] })), null); assert.equal(ofertaVtex(DIRETAS[0], vtex({ items: [] })), null);
+});
+test('lojas diretas: só pergunta a loja de eletro sobre eletro, aceita 206 e encurta pedido comprido', async () => {
+  const vistos = [], http = async ({ url }) => { const u = new URL(url); vistos.push(u); return { status: 206, texto: JSON.stringify(u.hostname.includes('americanas') && u.searchParams.get('ft').split(' ').length <= 3 ? [vtex()] : []) }; };
+  const r = await buscarOfertas({ nome: 'Lixeira', termo: 'lixeira inox tramontina com pedal dourada' }, {}, { http, diretas: true });
+  assert.deepEqual([...new Set(vistos.map(u => u.hostname))].sort(), ['www.americanas.com.br', 'www.telhanorte.com.br']); assert.equal(r.ofertas[0].preco, 79, 'achou com o pedido encurtado');
+  vistos.length = 0; await buscarOfertas({ nome: 'Geladeira inox' }, {}, { http, diretas: true }); assert.equal(new Set(vistos.map(u => u.hostname)).size, 6);
+  const semDireta = await buscarOfertas({ nome: 'Geladeira' }, {}, { http }); assert.deepEqual(semDireta.ok, [], 'app antigo não tenta');
+  assert.deepEqual(resumirErros({ brastemp: 'não respondeu', consul: 'não respondeu', ml: 'x' }), ['Brastemp e Consul: não respondeu', 'Mercado Livre: x']);
+});
+test('acha o link no texto compartilhado e recusa rede interna', () => {
+  assert.equal(acharLink('Olha isso! http://www.loja.com.br/sofa?utm_source=app&cor=1#x'), 'https://www.loja.com.br/sofa?cor=1');
+  for (const u of ['https://192.168.0.1/a', 'https://localhost/a', 'https://tv.local/', 'https://a.com:8080/', 'https://[::1]/', 'file:///etc', 'sem link', 'https://u:s@a.com/']) assert.equal(acharLink(u), null, u);
+});
+test('robots.txt: grupo certo e regra mais comprida', () => {
+  const t = 'User-agent: *\nDisallow: /api\nAllow: /api/publica\nDisallow: /*?ordem=\nDisallow: /fim$\n\nUser-agent: MauBot\nDisallow: /';
+  assert.ok(robotsPermite(t, '/sofa/p')); assert.ok(!robotsPermite(t, '/api/x')); assert.ok(robotsPermite(t, '/api/publica/1')); assert.ok(!robotsPermite(t, '/a?ordem=1')); assert.ok(!robotsPermite(t, '/fim')); assert.ok(robotsPermite(t, '/fim2')); assert.ok(robotsPermite('', '/x'));
+  assert.ok(!robotsPermite('User-agent: ComprasDoApe\nUser-agent: Outro\nDisallow: /\nUser-agent: *\nAllow: /', '/x'));
+});
+test('lê o preço da página: JSON-LD, metas, moeda e estoque', () => {
+  const ld = o => `<html><title>T</title><meta property="og:site_name" content="Loja &amp; Cia"><script type="application/ld+json">${JSON.stringify(o)}</script>`, u = 'https://www.lojax.com.br/p1';
+  const p = { '@type': 'Product', name: 'Sofá 3 lugares', image: ['https://i.com/a.jpg'], offers: { '@type': 'AggregateOffer', lowPrice: '1299.90', priceCurrency: 'BRL', offers: [{ price: 1500, availability: 'https://schema.org/InStock' }, { price: '1399.00' }, { price: 900, availability: 'http://schema.org/OutOfStock' }] } };
+  assert.deepEqual(lerPagina(ld({ '@graph': [{ '@type': 'BreadcrumbList' }, p] }), u), { titulo: 'Sofá 3 lugares', preco: 1399, loja: 'Loja & Cia', img: 'https://i.com/a.jpg' });
+  assert.throws(() => lerPagina(ld({ '@type': 'Product', name: 'x', offers: { price: 10, availability: 'OutOfStock' } }), u), /sem estoque/);
+  assert.throws(() => lerPagina(ld({ '@type': 'Product', name: 'x', offers: { price: 10, priceCurrency: 'USD' } }), u), /não mostra o preço/);
+  assert.equal(lerPagina('<meta content="1.299,90" property="product:price:amount"><meta property="og:title" content="Mesa">', u).preco, 1299.9);
+  assert.equal(lerPagina('<meta property="og:title" content="Mesa"><span itemprop="price" content="89.5">', u).preco, 89.5); assert.throws(() => lerPagina('<b>R$ 10,00</b>', u), /não mostra o preço/);
+});
+test('link: segue atalho, respeita robots e bloqueio, e a oferta fica se um dia falhar', async () => {
+  const pag = '<script type="application/ld+json">{"@type":"Product","name":"Pendente","offers":{"price":"200.00"}}</script>';
+  let modo = 200; const http = async ({ url }) => { const u = new URL(url); if (u.pathname === '/robots.txt') return { status: 200, texto: u.hostname === 'proibe.com.br' ? 'User-agent: *\nDisallow: /' : '' }; if (u.hostname === 'curto.co') return { status: 301, texto: 'https://www.lojay.com.br/pendente' }; return { status: modo, texto: pag }; };
+  assert.equal((await lerLink('https://curto.co/x', http)).id, 'https://www.lojay.com.br/pendente'); await assert.rejects(lerLink('https://proibe.com.br/a', http), /robôs/); await assert.rejects(lerLink('https://shopee.com.br/a', http), /não deixa/);
+  const u = 'https://www.lojay.com.br/pendente', item = { id: 'a', nome: 'Luminária', links: [u], escolhida: { fonte: 'link', id: u, preco: 220 } };
+  const so = { fontes: [], diretas: true, http }, r1 = await buscarOfertas(item, {}, so), g1 = consolidar(item, null, r1, '2027-01-04'); assert.equal(g1.item.escolhida.preco, 200); assert.equal(g1.ponto.e, 200);
+  modo = 403; const r2 = await buscarOfertas(item, {}, so); assert.match(r2.erros.link, /lojay\.com\.br bloqueia/); const g2 = consolidar(item, g1.oferta, { ...r2, ok: ['ml'] }, '2027-01-11'); assert.equal(g2.oferta.lista.length, 1);
+  assert.equal(consolidar({ ...item, links: [] }, g1.oferta, { ofertas: [], ok: ['ml'], erros: {} }, '2027-01-11').oferta.lista.length, 0, 'link que a pessoa tirou some');
+  assert.equal((await conferirCom(async () => [], r1.ofertas)).length, 1, 'a IA não descarta o link escolhido');
 });
