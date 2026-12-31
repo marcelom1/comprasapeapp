@@ -19,7 +19,7 @@ e um **app Android** que se atualiza sozinho.
 |---|---|---|
 | Mercado Livre | API oficial de catálogo | não mostra anúncios fora do catálogo |
 | Shopee | API oficial de afiliados | depende da aprovação do cadastro de afiliado |
-| Outras lojas | Google Shopping do Brasil, pela SerpApi | plano grátis de 250 buscas por mês; o robô usa a cada 15 dias |
+| Outras lojas | Google Shopping do Brasil, pela SerpApi | plano grátis de 250 buscas por mês; o robô usa toda semana com até 25 itens; acima disso, a cada 15 dias |
 
 A IA (Gemini) nunca informa preço: só lê fotos, entende pedidos e confere títulos. Frete, cupom e Pix podem mudar o valor na loja.
 

@@ -109,3 +109,16 @@ test('outras lojas: troca o endereço pelo nome da loja', async () => {
   const r = await buscarOfertas({ nome: 'Lixeira' }, { serpapi: 'x' }, { http: async () => ({ status: 200, texto: JSON.stringify({ shopping_results: nomes.map((source, i) => ({ title: 'Lixeira inox', product_id: 'p' + i, source, extracted_price: 100 + i, link: 'https://x.com.br/' + i })) }) }) });
   assert.deepEqual(r.ofertas.map(o => o.loja), ['Shopee', 'Shopee', 'Amazon.com.br', 'Leroy Merlin']);
 });
+test('robô: não deixa a semana passar em branco', async () => {
+  const roda = async (n, mlFunciona) => {
+    const itens = Array.from({ length: n }, (_, i) => ({ id: 'i' + i, nome: 'Lixeira inox', status: 'falta' })), usos = { google: 0 };
+    const banco = { ler: async (c, id) => c === 'config' && id === 'chaves' ? { mlId: 'z' + n + mlFunciona, mlSegredo: 's', serpapi: 'x' } : null, listar: async () => itens, gravar: async () => {} };
+    const rede = async ({ url }) => { if (url.includes('serpapi')) { usos.google++; return { status: 200, texto: JSON.stringify({ shopping_results: [{ title: 'Lixeira inox', source: 'Magalu', extracted_price: 90, link: 'https://m.com.br/1', product_id: '1' }] }) }; }
+      return mlFunciona ? { status: 200, texto: JSON.stringify(url.includes('oauth') ? { access_token: 't' } : { results: [] }) } : { status: 400, texto: '{"error":"bad_request"}' }; };
+    const r = await passar(banco, { hoje: '2027-01-04', espera: 0, rede, log() {} }); return { ...r, ...usos };
+  };
+  assert.equal(semanaPar('2027-01-04'), false);
+  assert.deepEqual((({ itens, google }) => ({ itens, google }))(await roda(7, false)), { itens: 7, google: 7 });   // lista pequena: toda semana
+  assert.equal((await roda(30, true)).google, 0);                                                                  // lista grande: semana sim, outra não
+  assert.equal((await roda(30, false)).google, 29);                                                                // o Mercado Livre falhou no 1º item: o Google cobre os outros
+});
