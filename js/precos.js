@@ -196,6 +196,8 @@ async function buscarGoogle(item, c, http) {
     frete: /gr[aá]tis/i.test(x.delivery || '') ? 'gratis' : null,
   }));
 }
+/** O pedido traz o código do modelo ("BRO78AK", não "486L" nem "220V")? Então vale gastar uma busca no Google para achar esse mesmo produto. */
+export const temModelo = t => /\b(?=[a-z0-9-]*\d)[a-z]{2}[a-z0-9-]{4,}\b/.test(semAcento(t));
 const POUCAS = 4;                          // menos ofertas boas do que isto no Google: vale tentar o outro nome
 const BUSCAR = { ml: buscarML, shopee: buscarShopee, google: buscarGoogle };
 

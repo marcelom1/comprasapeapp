@@ -7,6 +7,8 @@
 // Fora por bloquearem: Carrefour, Midea. Nessas, quem procura é a pessoa, pelos botões de PROCURAR.
 // Conferido em 31/12/2026. O robots.txt também não deixa: Tramontina, Mondial, Brinox, Oxford, Coza, Spicy, Riachuelo, LG, Mueller,
 //   Novo Mundo, Eletrosom, Balaroti, Poloar, Centralar, Abra Casa, Trousseau.
+// Angeloni: as regras ficam em /eletro/robots.txt e proíbem a busca (/*ft=*). A página do produto pode: funciona pelo link.
+// Magalu: recusa robôs (403), até no robots.txt. Só aparece pelo Google Shopping.
 // Permitem, mas ficaram fora: Guaibim, Tumelero, Nichele, Todimo, Joli e Copafer (parecem regionais: conferir se entregam).
 export class ErroFonte extends Error {}
 export const seguro = u => /^https?:\/\//.test(u || '') ? u.replace(/^http:/, 'https:') : null;
@@ -56,6 +58,8 @@ export const DIRETAS = [
 // Lojas para a pessoa abrir no navegador, com a busca já feita. O app e o robô não leem nada nelas.
 const q = encodeURIComponent, traco = t => semAcento(t).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const PROCURAR = [
+  { nome: 'Magalu', url: t => `https://www.magazineluiza.com.br/busca/${q(t).replace(/%20/g, '+')}/` },
+  { nome: 'Angeloni', url: t => `https://www.angeloni.com.br/eletro/${q(t)}?map=ft` },
   { nome: 'Casa & Vídeo', url: t => `https://www.casaevideo.com.br/s?q=${q(t)}` },
   { nome: 'Philco', so: ELETRO, url: t => `https://www.philco.com.br/${q(t)}?_q=${q(t)}&map=ft` },
   { nome: 'Tok&Stok', fora: ELETRO, url: t => `https://www.tokstok.com.br/resultado-busca/${traco(t)}` },

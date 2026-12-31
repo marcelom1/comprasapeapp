@@ -273,14 +273,14 @@ async function lerFoto(foto, comodo) {
     folha.denovo = () => lerFoto(foto, comodo);
   }
 }
-/** Busca parecidos para cada item da foto. Poupa o Google Shopping: só usa se as outras acharem pouco. */
+/** Busca parecidos para cada item da foto. Poupa o Google Shopping: só usa se as outras acharem pouco ou se o modelo exato for conhecido. */
 async function buscarSugestoes(analise) {
   for (const s of sugestoesDe(analise)) {
     if (!S.dados.sugestoes[s.id] || s.ofertas?.length) continue;
     try {
       const prontas = P.fontesProntas(chaves(), { diretas: diretas() }), sem = prontas.filter(f => f !== 'google');
       let r = sem.length ? await procurar(s, sem).catch(() => null) : null;
-      if ((r?.ofertas.length || 0) < 4 && prontas.includes('google')) { const g = await procurar(s, ['google']).catch(e => { if (!r) throw e; return { ofertas: [] }; }); r = { ofertas: [...(r?.ofertas || []), ...g.ofertas].sort((a, b) => a.preco - b.preco) }; }
+      if (((r?.ofertas.length || 0) < 4 || P.temModelo(s.termo)) && prontas.includes('google')) { const g = await procurar(s, ['google']).catch(e => { if (!r) throw e; return { ofertas: [] }; }); r = { ofertas: [...(r?.ofertas || []), ...g.ofertas].sort((a, b) => a.preco - b.preco) }; }
       const c = await comparar(s, { ofertas: r?.ofertas || [] }, null);
       if (S.dados.sugestoes[s.id]) S.salvar('sugestoes', s.id, { ofertas: c.ofertas.slice(0, 6), fotoV: c.fotoV, notas: c.notas, buscado: hoje() });
     } catch (e) { avisar(e.message); return; }

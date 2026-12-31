@@ -13,6 +13,7 @@ pg.on('pageerror', e => erros.push(e.message)); pg.on('console', m => m.type() =
 await pg.addInitScript(() => {
   const resp = p => { const u = new URL(p.url), j = o => JSON.stringify(o), q = u.searchParams.get('q');
     if (u.pathname === '/oauth/token') return [200, j({ access_token: 't', expires_in: 999 })];
+    if (u.pathname === '/products/search' && /bro78ak|gaveteiro/i.test(q)) return [200, j({ results: Array.from({ length: 5 }, (_, n) => ({ id: 'MLB1' + n, name: `${q} modelo ${n}` })) })];
     if (u.pathname === '/products/search') return [200, j({ results: [{ id: 'MLB1', name: q + ' modelo A', pictures: [{ url: 'https://img.lojaboa.com.br/a1.jpg' }] }, { id: 'MLB2', name: q + ' modelo B', pictures: [{ url: 'https://img.lojaboa.com.br/b1.jpg' }] }] })];
     if (/items$/.test(u.pathname)) return [200, j({ results: [{ price: u.pathname.includes('MLB1') ? window.__preco || 500 : 650.5, condition: 'new', currency_id: 'BRL' }] })];
     return [404, '{}']; };
@@ -25,9 +26,10 @@ await pg.route('https://generativelanguage.googleapis.com/**', async r => {
   if (t.includes('Anúncio 0:')) { globalThis.comparou = (globalThis.comparou || 0) + 1; return r.fulfill({ json: { candidates: [{ content: { parts: [{ text: '{"notas":{"0":0,"1":2}}' }] } }] } }); }
   if (foto && globalThis.modoFoto === 'vazia') return r.fulfill({ json: { candidates: [{ content: { parts: [{ text: '[]' }] } }] } });
   if (foto && globalThis.modoFoto === 'lenta') return;
+  if (foto && globalThis.modoFoto === 'print') return r.fulfill({ json: { candidates: [{ content: { parts: [{ text: JSON.stringify([{ nome: 'Geladeira Brastemp', termo: 'geladeira Brastemp BRO78AK' }, { nome: 'Gaveteiro', termo: 'gaveteiro branco' }]) }] } }] } });
   if (foto) (globalThis.fotos ||= []).push(JSON.parse(t));
   const v = foto ? [{ nome: 'Espelho <b>redondo</b>', termo: 'espelho redondo preto', descricao: 'Moldura preta', quantidade: 1, comodo: 'inexistente', tipo: 'decoracao', caixa: [100, 100, 500, 500] }, { nome: 'Gabinete', termo: 'gabinete banheiro madeira', descricao: 'Duas gavetas', quantidade: 2, comodo: 'banheiro', tipo: 'xx', caixa: 'ruim' }]
-    : t.includes('escreveu o que quer comprar') ? { nome: 'Geladeira inox', termo: 'geladeira inox', comodo: 'cozinha', tipo: 'eletro', alvo: 4000, quantidade: 1 } : t.includes('servem') ? { servem: [0, 1] } : { ok: true };
+    : t.includes('escreveu o que quer comprar') ? { nome: 'Geladeira inox', termo: 'geladeira inox', comodo: 'cozinha', tipo: 'eletro', alvo: 4000, quantidade: 1 } : t.includes('servem') ? { servem: [0, 1, 2, 3, 4] } : { ok: true };
   await r.fulfill({ json: { candidates: [{ content: { parts: [{ text: '```json\n' + JSON.stringify(v) + '\n```' }] } }] } });
 });
 await pg.route('https://img.lojaboa.com.br/**', r => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path fill="#b98" d="M1 1h7v7H1z"/></svg>' }));
@@ -84,7 +86,7 @@ await pg.click('[data-a=verSug]'); await pg.locator('[data-a=aprovarCom]').first
   const n = Object.values(await doc('itens')).find(i => i.nome === 'Pendente'), idN = Object.entries(await doc('itens')).find(([, i]) => i.nome === 'Pendente')[0]; assert.equal(Object.keys(await doc('itens')).length, antes + 1);
   assert.deepEqual(n.links, ['https://www.lojaboa.com.br/pendente']); assert.equal(n.escolhida.preco, 199.9); assert.equal(n.melhor.loja, 'Loja Boa');
   await pg.click('[data-a=buscar]'); await ate(() => Object.values(globalThis.__docs.itens).find(i => i.nome === 'Pendente').melhor && !document.querySelector('[data-a=buscar]').disabled, 'buscar com link'); assert.equal((await doc('itens', idN)).escolhida.preco, 199.9);
-  assert.deepEqual(await pg.locator('.procurar a').evaluateAll(l => l.map(a => a.textContent + ' ' + a.href)), ['Casa & Vídeo https://www.casaevideo.com.br/s?q=Pendente', 'Tok&Stok https://www.tokstok.com.br/resultado-busca/pendente', 'Leroy Merlin https://www.leroymerlin.com.br/search?term=Pendente']);
+  assert.deepEqual(await pg.locator('.procurar a').evaluateAll(l => l.map(a => a.textContent + ' ' + a.href)), ['Magalu https://www.magazineluiza.com.br/busca/Pendente/', 'Angeloni https://www.angeloni.com.br/eletro/Pendente?map=ft', 'Casa & Vídeo https://www.casaevideo.com.br/s?q=Pendente', 'Tok&Stok https://www.tokstok.com.br/resultado-busca/pendente', 'Leroy Merlin https://www.leroymerlin.com.br/search?term=Pendente']);
   // o app 1.0.3 não conhece as lojas novas; o 1.0.4 diz quais aceita
   const pediu = async () => { await pg.evaluate(() => { window.__http = []; }); await pg.click('[data-a=buscar]'); await pg.waitForFunction(() => window.__http.length && !document.querySelector('[data-a=buscar]').disabled); return pg.evaluate(() => window.__http.join(' ')); };
   assert.doesNotMatch(await pediu(), /obramax/); await pg.evaluate(() => { Android.lojas = () => 'www.americanas.com.br,www.obramax.com.br'; }); const v = await pediu(); assert.match(v, /obramax/); assert.doesNotMatch(v, /telhanorte/); await pg.evaluate(() => { delete Android.lojas; });
@@ -102,6 +104,16 @@ await pg.click('[data-a=verSug]'); await pg.locator('[data-a=aprovarCom]').first
   await pg.evaluate(() => { window.__link = 'https://www.lojaboa.com.br/pendente'; onCompartilhado(); }); await pg.waitForSelector('#fLink'); if (process.env.FOTO) await pg.screenshot({ path: process.env.FOTO + '2.png' }); await pg.selectOption('#fLink [name=item]', idN); await pg.click('#fLink .pri'); await ate(() => Object.values(globalThis.__docs.itens).find(i => i.nome === 'Pendente').links.length === 1, 'link em item que já existe');
   const p = await pg.evaluate(() => { const f = Android.pagina; delete Android.pagina; document.querySelector('#folha [data-a=link]').click(); const t = document.querySelector('#aviso').textContent; Android.pagina = f; return t; }); assert.match(p, /Atualize o app/);
   await pg.click('[data-a=fechar]'); await pg.evaluate(async id => { const fb = await import('/vendor/firebase.js'); await fb.deleteDoc(fb.doc(0, 'itens', id)); }, idN);
+}
+// print com o modelo exato: consulta também o Google Shopping, mesmo com ofertas de sobra; sem o modelo, poupa a busca
+{
+  await pg.evaluate(async () => { const fb = await import('/vendor/firebase.js'); await fb.setDoc(fb.doc(0, 'config', 'chaves'), { ...globalThis.__docs.config.chaves, serpapi: 'k' }); window.__http = []; });
+  const velhas = Object.keys(await doc('analises')); await pg.click('#nav [data-t=fotos]'); globalThis.modoFoto = 'print';
+  const [e3] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('[data-a=foto]:not([data-c])')]); await e3.setFiles(raiz + 'icon-512.png'); await pg.click('#pOk'); await pg.waitForSelector('.sug');
+  await ate(() => Object.values(globalThis.__docs.sugestoes).filter(s => /Geladeira B|Gaveteiro/.test(s.nome) && s.buscado).length === 2, 'buscar o modelo');
+  assert.deepEqual(await pg.evaluate(() => window.__http.filter(u => u.includes('serpapi')).map(u => new URL(u).searchParams.get('q'))), ['geladeira Brastemp BRO78AK']);
+  globalThis.modoFoto = ''; await pg.click('[data-a=fechar]');
+  await pg.evaluate(async velhas => { const fb = await import('/vendor/firebase.js'), D = globalThis.__docs; for (const id of Object.keys(D.analises)) if (!velhas.includes(id)) { for (const s of Object.keys(D.sugestoes)) if (D.sugestoes[s].analise === id) await fb.deleteDoc(fb.doc(0, 'sugestoes', s)); await fb.deleteDoc(fb.doc(0, 'fotos', id)); await fb.deleteDoc(fb.doc(0, 'analises', id)); } await fb.setDoc(fb.doc(0, 'config', 'chaves'), { ...D.config.chaves, serpapi: null }); }, velhas);
 }
 // etapas, lista básica, já temos, conferência, data da mudança e WhatsApp
 {

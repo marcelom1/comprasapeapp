@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { buscaPreco, outroNome, avisoVale, numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, compararCom, fontesProntas, resumirErros } from '../js/precos.js';
+import { buscaPreco, outroNome, temModelo, avisoVale, numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, compararCom, fontesProntas, resumirErros } from '../js/precos.js';
 import { DIRETAS, acharLink, lerLink, lerPagina, ofertaVtex, ondeProcurar, robotsPermite } from '../js/lojas.js';
 import { BASICO, contaMudanca, etapaDe, jaCoberto, oQueConferir, textoLista } from '../js/plano.js';
 import { TIPOS, COMODOS } from '../js/config.js';
@@ -154,8 +154,9 @@ test('as lojas do app Android são as mesmas de lojas.js', async () => {
 });
 test('procurar também em: endereço com a busca pronta, conforme o produto', () => {
   const n = t => ondeProcurar({ nome: t }).map(l => l.nome);
-  assert.deepEqual(n('Liquidificador'), ['Casa & Vídeo', 'Philco', 'Leroy Merlin']); assert.deepEqual(n('Mesa de jantar'), ['Casa & Vídeo', 'Tok&Stok', 'Leroy Merlin']); assert.deepEqual(ondeProcurar({}), []);
-  assert.equal(ondeProcurar({ nome: 'Sofá 2/3 lugares & chaise' })[1].url, 'https://www.tokstok.com.br/resultado-busca/sofa-2-3-lugares-chaise'); assert.equal(ondeProcurar({ nome: 'Sofá & chaise' })[0].url, 'https://www.casaevideo.com.br/s?q=Sof%C3%A1%20%26%20chaise');
+  assert.deepEqual(n('Liquidificador'), ['Magalu', 'Angeloni', 'Casa & Vídeo', 'Philco', 'Leroy Merlin']); assert.deepEqual(n('Mesa de jantar'), ['Magalu', 'Angeloni', 'Casa & Vídeo', 'Tok&Stok', 'Leroy Merlin']); assert.deepEqual(ondeProcurar({}), []);
+  assert.equal(ondeProcurar({ nome: 'Sofá 2/3 lugares & chaise' })[3].url, 'https://www.tokstok.com.br/resultado-busca/sofa-2-3-lugares-chaise'); assert.equal(ondeProcurar({ nome: 'Sofá & chaise' })[2].url, 'https://www.casaevideo.com.br/s?q=Sof%C3%A1%20%26%20chaise');
+  assert.equal(ondeProcurar({ nome: 'Sofá & chaise' })[0].url, 'https://www.magazineluiza.com.br/busca/Sof%C3%A1+%26+chaise/'); assert.equal(ondeProcurar({ nome: 'Sofá cama' })[1].url, 'https://www.angeloni.com.br/eletro/Sof%C3%A1%20cama?map=ft');
 });
 test('peça de reposição não passa por produto', () => {
   const o = (titulo, preco) => ({ fonte: 'obramax', id: titulo, titulo, preco, loja: 'L', link: 'https://l.com.br/x' });
@@ -286,4 +287,8 @@ test('IA lenta: passa para o próximo modelo, respeita o prazo e para quando a p
     globalThis.fetch = async (u, op) => trava(op); const t = Date.now(); await assert.rejects(perguntar('k', [], { prazo: 3200 }), /demorou demais/); assert.ok(Date.now() - t < 5000);
     const c = new AbortController(); setTimeout(() => c.abort(), 50); const t2 = Date.now(); await assert.rejects(perguntar('k', [], { prazo: 60000, sinal: c.signal })); assert.ok(Date.now() - t2 < 1000, 'cancelar é na hora');
   } finally { globalThis.fetch = antes; }
+});
+test('modelo exato: reconhece o código e não confunde com medida', () => {
+  for (const t of ['geladeira Brastemp BRO78AK 486L inox', 'TV Samsung UN55DU7700', 'cooktop BDD62AE']) assert.ok(temModelo(t), t);
+  for (const t of ['geladeira inox 486L 220V', 'sofá 3 lugares', 'TV 55 polegadas', 'air fryer 4L', 'guarda-roupa 6 portas']) assert.ok(!temModelo(t), t);
 });
