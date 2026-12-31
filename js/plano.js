@@ -46,7 +46,8 @@ const CONFERIR = [
   ['colchao', /\bcama\b(?! mesa)|colch|lencol|edredom/, 'A medida combina com a cama e a altura do colchão?'],
   ['janela', /cortina|persiana/, 'A janela foi medida, com sobra dos lados?'],
   ['fundo', /panela|frigideira/, 'Serve no seu fogão? Indução pede fundo magnético.'],
-  ['bancada', /torneira|cuba|gabinete|misturador/, 'Combina com o furo e o tamanho da bancada?'],
+  ['apoio', /^(bancada|tampo|pia)\b/, 'O espaço foi medido, e a parede aguenta o peso?'],
+  ['bancada', /^(?!bancada\b|tampo\b|pia\b).*(torneira|cuba|gabinete|misturador)/, 'Combina com o furo e o tamanho da bancada?'],
   ['tv', /\b(tv|televis\w+)\b/, 'O tamanho combina com a distância até o sofá?'],
   ['montagem', /sofa|guarda-? ?roupa|roupeiro|\bcama\b|mesa de jantar|rack|painel|estante|armario|comoda|escrivaninha/, 'O preço inclui entrega e montagem?'],
 ];

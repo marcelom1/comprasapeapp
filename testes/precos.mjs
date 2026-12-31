@@ -260,7 +260,7 @@ test('lista básica: cômodos e tipos existem, e reconhece o que já está na li
 test('antes de comprar: pergunta o que importa para cada produto', () => {
   const ids = nome => oQueConferir({ nome }).map(c => c.id);
   assert.deepEqual(ids('Geladeira inox'), ['medida', 'passa', 'volts']); assert.deepEqual(ids('Fogão 4 bocas'), ['medida', 'gas']); assert.ok(ids('Máquina de lavar').includes('agua')); assert.ok(ids('Chuveiro elétrico').includes('fio'));
-  assert.deepEqual(ids('Jogo de cama queen'), ['colchao']); assert.deepEqual(ids('Toalha de mesa'), []); assert.deepEqual(ids('Tábua de corte'), []); assert.ok(ids('Sofá de 3 lugares').includes('montagem'));
+  assert.deepEqual(ids('Jogo de cama queen'), ['colchao']); assert.deepEqual(ids('Toalha de mesa'), []); assert.deepEqual(ids('Bancada com Cuba Esculpida'), ['apoio']); assert.deepEqual(ids('Cuba de apoio'), ['bancada']); assert.deepEqual(ids('Torneira de bancada'), ['bancada']); assert.deepEqual(ids('Tábua de corte'), []); assert.ok(ids('Sofá de 3 lugares').includes('montagem'));
 });
 test('quanto guardar por mês, com margem e o que já tem', () => {
   assert.deepEqual(contaMudanca({ soma: 6000, margem: 10, guardado: 600, data: '2027-07-05' }, '2027-01-01'), { precisa: 6600, falta: 6000, dias: 185, meses: 6, porMes: 1000 });

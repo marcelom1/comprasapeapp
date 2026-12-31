@@ -42,7 +42,9 @@ function mostrarTrabalho() {
 }
 
 // ================= avisos e perguntas =================
-function avisar(t) { const e = $('#aviso'); e.textContent = t; e.hidden = false; clearTimeout(avisar.t); avisar.t = setTimeout(() => e.hidden = true, 4500); }
+function avisar(t) { const e = $('#aviso'); e.textContent = t; e.hidden = false; subirAviso(); clearTimeout(avisar.t); avisar.t = setTimeout(() => e.hidden = true, 4500); }
+/** Uma folha aberta cobre o resto da página: o aviso precisa subir para a camada dela, de novo a cada folha que abre. */
+function subirAviso() { const e = $('#aviso'); if (e.hidden || !e.showPopover) return; try { if (e.matches(':popover-open')) e.hidePopover(); e.showPopover(); } catch { } }
 function perguntar(titulo, corpo, ok) {
   return new Promise(res => {
     const d = $('#perg'); $('#pT').textContent = titulo; $('#pC').innerHTML = corpo; $('#pOk').textContent = ok; d.returnValue = '';
@@ -406,11 +408,24 @@ const resumoOferta = (o, em) => ({ preco: o.preco, loja: o.loja, link: o.link, t
 // ================= folha: detalhe e cadastro =================
 function abrirFolha(titulo, html, op = {}) {
   folha?.fecha?.(); const d = $('#folha'); folha = { ...op };
-  d.innerHTML = `<header><button class="voltar" data-a="fechar" aria-label="Voltar" ${op.trava ? 'disabled' : ''}><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2>${esc(titulo)}</h2></header><div class="corpo">${html}</div>`;
-  if (!d.open) d.showModal(); d.scrollTop = 0;
+  d.innerHTML = `<header><button class="voltar" data-a="fechar" aria-label="Voltar" ${op.trava ? 'disabled' : ''}><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2>${esc(titulo)}</h2></header><div class="corpo">${html}</div>${op.pe || ''}`;
+  if (!d.open) { d.showModal(); subirAviso(); } d.scrollTop = 0;
 }
 function fecharFolha() { folha?.fecha?.(); folha = null; const d = $('#folha'); if (d.open) d.close(); d.innerHTML = ''; }
 
+/** Anterior e próximo seguem a ordem da tela de onde a pessoa veio; sem ela, os itens por comprar, por cômodo. */
+let ordem = [];
+const naTela = () => [...document.querySelectorAll(`#t-${tela} .item[data-a=abrir]`)].map(b => b.dataset.id);
+function vizinhos(id) {
+  let l = ordem.filter(x => S.dados.itens[x]);
+  if (!l.includes(id)) { const cs = comodos(), pos = i => (cs.findIndex(c => c.id === i.comodo) + 1) || 99; l = itens().filter(i => !comprado(i) || i.id === id).sort((a, b) => pos(a) - pos(b)).map(i => i.id); }
+  const k = l.indexOf(id); return { k, n: l.length, antes: l[k - 1], depois: l[k + 1] };
+}
+function barraItem(id) {
+  const v = vizinhos(id); if (v.n < 2) return '';
+  const b = (d, alvo, t, seta) => `<button data-a="vizinho" data-v="${d}" data-id="${esc(alvo)}" ${alvo ? '' : 'disabled'}>${d === 'antes' ? seta + t : t + seta}</button>`, svg = p => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${p}"/></svg>`;
+  return `<nav class="passar" aria-label="Outros itens">${b('antes', v.antes, 'Anterior', svg('M15 5l-7 7 7 7'))}<span class="num">${v.k + 1} de ${v.n}</span>${b('depois', v.depois, 'Próximo', svg('M9 5l7 7-7 7'))}</nav>`;
+}
 function abrirItem(id) {
   let of = null, hist = null, foto = null, todas = false;
   const corpo = () => {
@@ -429,8 +444,8 @@ function abrirItem(id) {
         <div>${(todas ? l : l.slice(0, 6)).map(o => ofertaHtml(o, i)).join('')}</div>${l.length > 6 && !todas ? `<button class="limpo" data-a="todas">Ver todas as ${l.length}</button>` : ''}${dfs.length ? `<details ${l.length ? '' : 'open'}><summary>Diferentes da foto (${dfs.length}), a partir de ${preco(dfs[0].preco)}</summary><div>${dfs.map(o => ofertaHtml(o, i)).join('')}</div></details>` : ''}</section>` : ''}
       ${comprado(i) ? '' : procurarHtml(i)}`;
   };
-  const red = () => { if (!S.dados.itens[id]) return fecharFolha(); $('.corpo').innerHTML = corpo(); $('#folha h2').textContent = S.dados.itens[id].nome; };
-  abrirFolha(S.dados.itens[id].nome, corpo(), { redesenha: red, item: id });
+  const red = () => { if (!S.dados.itens[id]) return fecharFolha(); $('.corpo').innerHTML = corpo(); $('#folha h2').textContent = S.dados.itens[id].nome; const p = $('#folha .passar'), b = barraItem(id); if (p && p.outerHTML !== b) p.outerHTML = b; };
+  abrirFolha(S.dados.itens[id].nome, corpo(), { redesenha: red, item: id, pe: barraItem(id) });
   folha.todas = () => { todas = true; red(); };
   const eu = folha, so = f => (...a) => { if (folha === eu) f(...a); };
   const s1 = S.acompanhar('ofertas', id, so(d => { of = d; red(); })), s2 = S.acompanhar('historico', id, so(d => { hist = d; red(); }));
@@ -664,7 +679,7 @@ const ACOES = {
   conferir: b => { const i = S.dados.itens[b.dataset.id], c = b.dataset.c, l = i.conferido || []; S.salvar('itens', i.id, { conferido: l.includes(c) ? l.filter(x => x !== c) : [...l, c] }); },
   por: b => { filtro.por = b.dataset.v; filtro.valor = ''; telaLista(); }, st: b => { filtro.status = b.dataset.v; telaLista(); }, val: b => { filtro.valor = b.dataset.v; telaLista(); },
   link: b => pedirLink(b.dataset.id),
-  abrir: b => abrirItem(b.dataset.id), editar: b => abrirForm(b.dataset.id), todas: () => folha.todas(),
+  abrir: b => { ordem = naTela(); abrirItem(b.dataset.id); }, vizinho: b => { const v = b.dataset.v; abrirItem(b.dataset.id); $(`#folha [data-v=${v}]:not(:disabled)`)?.focus({ preventScroll: true }); }, editar: b => abrirForm(b.dataset.id), todas: () => folha.todas(),
   buscar: b => comEspera(b, 'Buscando nas lojas', async () => { const r = await atualizarItem(b.dataset.id, true); avisar(r.achou ? `${r.achou} ofertas encontradas.` : 'Nada encontrado. Tente mudar o que procurar, em Editar.'); }),
   todos: b => atualizarTodos(b),
   comprei: async b => { const i = S.dados.itens[b.dataset.id], v = unitario(i); const r = await perguntar('Quanto você pagou?', `<label>Valor total${i.qtd > 1 ? ` das ${i.qtd} unidades` : ''}<input name="v" inputmode="decimal" value="${v ? (v * (i.qtd || 1)).toFixed(2).replace('.', ',') : ''}"></label>`, 'Comprei'); if (r) { S.salvar('itens', i.id, { status: 'comprado', pago: P.numero(r.v), compradoEm: hoje() }); avisar(`${i.nome} comprado.`); } },
@@ -690,6 +705,14 @@ const ACOES = {
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; if (b.tagName === 'A') e.preventDefault(); const voltar = b.dataset.a === 'fechar' && folha?.volta; ACOES[b.dataset.a]?.(b); if (voltar) abrirAnalise(voltar); });
 document.addEventListener('input', e => { if (e.target.id === 'busca') { filtro.busca = e.target.value; telaLista(); } });
+// deslizar para o lado dentro de um item: próximo ou anterior. As bordas são do gesto de voltar do Android, e o gráfico usa o arrasto
+let toque = null;
+$('#folha').addEventListener('touchstart', e => { const t = e.touches[0]; toque = folha?.item && e.touches.length === 1 && t.clientX > 28 && t.clientX < innerWidth - 28 && !e.target.closest('.grafico, table') ? { x: t.clientX, y: t.clientY, em: Date.now() } : null; }, { passive: true });
+$('#folha').addEventListener('touchend', e => {
+  const i = toque, t = e.changedTouches[0]; toque = null; if (!i || !folha?.item || $('#perg').open) return;
+  const dx = t.clientX - i.x, dy = Math.abs(t.clientY - i.y); if (Math.abs(dx) < 70 || dy > Math.abs(dx) / 2 || Date.now() - i.em > 700) return;
+  const v = vizinhos(folha.item), alvo = dx < 0 ? v.depois : v.antes; if (alvo) abrirItem(alvo);
+}, { passive: true });
 $('#folha').addEventListener('cancel', e => { e.preventDefault(); if (!folha?.trava) fecharFolha(); });
 
 /** O Google também chama de "cancelado" quando ele mesmo recusa o login: nunca esconder, e mostrar o motivo quando vier. */
