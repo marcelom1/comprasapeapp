@@ -7,7 +7,7 @@
 // Fora por bloquearem: Carrefour, Midea. Nessas, quem procura é a pessoa, pelos botões de PROCURAR.
 // Conferido em 31/12/2026. O robots.txt também não deixa: Tramontina, Mondial, Brinox, Oxford, Coza, Spicy, Riachuelo, LG, Mueller,
 //   Novo Mundo, Eletrosom, Balaroti, Poloar, Centralar, Abra Casa, Trousseau.
-// Permitem, mas ficaram fora: Guaibim, Tumelero, Nichele, Todimo, Joli e Copafer (parecem regionais: conferir se entregam) e Sam's Club (só para sócios).
+// Permitem, mas ficaram fora: Guaibim, Tumelero, Nichele, Todimo, Joli e Copafer (parecem regionais: conferir se entregam).
 export class ErroFonte extends Error {}
 export const seguro = u => /^https?:\/\//.test(u || '') ? u.replace(/^http:/, 'https:') : null;
 export const semAcento = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -36,6 +36,7 @@ export const DIRETAS = [
   { id: 'karsten', nome: 'Karsten', host: 'www.karsten.com.br', qtd: 12, so: TEXTIL },
   // a partir do app 1.0.6
   { id: 'precolandia', nome: 'Preçolândia', host: 'www.precolandia.com.br', qtd: 12 },
+  { id: 'sams', nome: "Sam's Club", host: 'www.samsclub.com.br', qtd: 12 },   // preço de sócio
   { id: 'casatema', nome: 'Casa Tema', host: 'www.casatema.com.br', qtd: 12, so: MOVEL },
   { id: 'zonacriativa', nome: 'Zona Criativa', host: 'www.zonacriativa.com.br', qtd: 10, so: DECOR },
   { id: 'docol', nome: 'Docol', host: 'www.docol.com.br', qtd: 10, so: BANHO },

@@ -21,7 +21,7 @@ e um **app Android** que se atualiza sozinho.
 |---|---|---|
 | Mercado Livre | API oficial de catálogo | não mostra anúncios fora do catálogo |
 | Shopee | API oficial de afiliados | depende da aprovação do cadastro de afiliado |
-| Americanas, Telhanorte, Compra Certa, Brastemp, Consul, Electrolux, Obramax, WebContinental, Lojas MM, Oster, Cadence, Karsten, Preçolândia, Casa Tema, Zona Criativa, Docol, Altenburg, Döhler, Teka, Trussardi, Panasonic, Elgin, Esmaltec, KitchenAid, Walita, Multilaser, WAP | busca pública da própria loja (plataforma VTEX), sem chave | só entram lojas cujo robots.txt permite; ver `js/lojas.js` |
+| Americanas, Telhanorte, Compra Certa, Brastemp, Consul, Electrolux, Obramax, WebContinental, Lojas MM, Oster, Cadence, Karsten, Preçolândia, Sam's Club (preço de sócio), Casa Tema, Zona Criativa, Docol, Altenburg, Döhler, Teka, Trussardi, Panasonic, Elgin, Esmaltec, KitchenAid, Walita, Multilaser, WAP | busca pública da própria loja (plataforma VTEX), sem chave | só entram lojas cujo robots.txt permite; ver `js/lojas.js` |
 | Qualquer loja, pelo link | lê o preço que a página publica (JSON-LD), só do produto que você escolheu | lojas que bloqueiam ou pedem para robôs não lerem ficam de fora |
 | Outras lojas | Google Shopping do Brasil, pela SerpApi | plano grátis de 250 buscas por mês; o robô usa toda semana com até 25 itens; acima disso, a cada 15 dias |
 

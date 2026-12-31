@@ -321,7 +321,7 @@ public class MainActivity extends Activity {
     private static final java.util.List<String> LOJAS = java.util.Arrays.asList("api.mercadolibre.com", "open-api.affiliate.shopee.com.br", "serpapi.com",
         "www.americanas.com.br", "www.telhanorte.com.br", "www.compracerta.com.br", "www.brastemp.com.br", "www.consul.com.br", "loja.electrolux.com.br",
         "www.obramax.com.br", "www.webcontinental.com.br", "www.lojasmm.com", "www.oster.com.br", "www.cadence.com.br", "www.karsten.com.br",
-        "www.precolandia.com.br", "www.casatema.com.br", "www.zonacriativa.com.br", "www.docol.com.br", "www.altenburg.com.br", "www.dohler.com.br", "www.teka.com.br", "www.trussardi.com.br",
+        "www.precolandia.com.br", "www.samsclub.com.br", "www.casatema.com.br", "www.zonacriativa.com.br", "www.docol.com.br", "www.altenburg.com.br", "www.dohler.com.br", "www.teka.com.br", "www.trussardi.com.br",
         "loja.panasonic.com.br", "www.elgin.com.br", "loja.esmaltec.com.br", "www.kitchenaid.com.br", "www.walita.com.br", "www.multilaser.com.br", "loja.wap.ind.br");
 
     /** Endereço público da internet: nada de rede de casa nem do próprio aparelho. */
