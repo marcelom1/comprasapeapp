@@ -203,4 +203,9 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var
 .escolhas li{counter-increment:e;position:relative;padding:12px 0 12px 36px;border-top:1.5px solid var(--traco)}
 .escolhas li::before{content:counter(e);position:absolute;left:0;top:12px;font-weight:700;font-size:20px;line-height:1.2}
 .escolhas h3,.escolhas li p{margin:0 0 4px}
-.escolhas li a{display:inline-flex;align-items:center;min-height:44px;margin-left:8px}
+.escolhas li a{display:inline-flex;align-items:center;min-height:44px}
+
+.escolha{padding:4px 0 12px;border-bottom:1.5px solid var(--traco)}
+.escolha .item{border-bottom:0}
+.escolha p{margin:0}
+.escolhas{margin-top:20px;scroll-margin-top:70px}

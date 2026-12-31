@@ -60,7 +60,7 @@ export async function perguntar(chave, parts, { foto = false, capaz = foto, praz
   for (const m of [ultimo[qual], ...(capaz ? MODELOS_FOTO : MODELOS)]) { const v = await tentar(m); if (v !== undefined) return v; }
   if (fim - Date.now() > 3000) for (const m of await modelosDaConta(chave, Math.min(90000, fim - Date.now()), sinal)) { const v = await tentar(m); if (v !== undefined) return v; }
   const e = erros.find(x => x.status === 429) || erros.find(x => x.status && !x.sumiu) || erros.find(x => !x.status);
-  throw new Error(e ? e.msg : 'Nenhum modelo do Gemini respondeu. Tente de novo mais tarde.');
+  throw Object.assign(new Error(e ? e.msg : 'Nenhum modelo do Gemini respondeu. Tente de novo mais tarde.'), { limite: e?.status === 429 });
 }
 export function extrairJson(t) {
   const s = String(t || '').replace(/```(?:json)?/gi, '').trim();

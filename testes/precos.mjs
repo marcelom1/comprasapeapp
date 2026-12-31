@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { daEscolha, termoDoTitulo, outraMedida, comReferencia, ignorada, porEmbalagem, vezes, buscaPreco, outroNome, temModelo, avisoVale, numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, compararCom, fontesProntas, resumirErros } from '../js/precos.js';
+import { daMao, daEscolha, termoDoTitulo, outraMedida, comReferencia, ignorada, porEmbalagem, vezes, buscaPreco, outroNome, temModelo, avisoVale, numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, compararCom, fontesProntas, resumirErros } from '../js/precos.js';
 import { DIRETAS, acharLink, lerLink, lerPagina, ofertaVtex, ondeProcurar, robotsPermite } from '../js/lojas.js';
 import { BASICO, contaMudanca, etapaDe, jaCoberto, oQueConferir, textoLista, assinatura, paresDe, repetidosParaDecidir } from '../js/plano.js';
 import { TIPOS, COMODOS } from '../js/config.js';
@@ -351,6 +351,9 @@ test('escolhas da IA: só o produto indicado, e uma busca do Google por item', a
   const b = comReferencia(item); assert.equal(b.temFoto, false); assert.equal(b.mini, null);
   const r = await buscarOfertas(b, { serpapi: 'k' }, { http, diretas: true, segunda: true }); assert.equal(r.google, 1); assert.deepEqual(qs.filter(q => q.startsWith('g:')), ['g:geladeira Brastemp BRO78AK']); assert.ok(qs.some(q => /CRM50/.test(q))); assert.deepEqual(r.ofertas.map(o => [o.id, o.e]), [['1', 0]]);
   assert.equal(consolidar(item, null, r, '2027-01-04').item.melhor.preco, 5000);
+  assert.equal(consolidar(item, null, r, '2027-01-04').item.melhor.e, 0);
+  const mao = [['x', 'Geladeira Brastemp BRO78AK', 4800], ['y', 'Geladeira Consul CRM50 Branca', 3000], ['z', 'Geladeira Midea', 2000]].map(([id, titulo, preco]) => ({ fonte: 'google', id, titulo, preco, loja: 'L', link: 'https://l.com.br/' + id }));
+  assert.deepEqual(daMao(item, item.escolhas, mao).map(o => [o.id, o.e]), [['x', 0], ['y', 1]]);
 });
 test('a IA explica a escolha sem inventar preço, e resposta torta não quebra', async () => {
   const real = globalThis.fetch; let resp, corpo = ''; globalThis.fetch = async (u, op) => { corpo = op.body; return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(resp) }] } }] }) }; };

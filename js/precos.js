@@ -319,6 +319,12 @@ export async function compararCom(item, res, antes, foto, f) {
 }
 
 /** Junta as lojas que falharam pelo mesmo motivo: "Brastemp e Consul: não respondeu". */
+/** Dos anúncios que já estão na mão, os que são dos produtos indicados pela IA. */
+export function daMao(item, escolhas, lista) {
+  const r = [];
+  escolhas.lista.forEach((e, n) => { for (const o of filtrar({ ...item, escolhas: null, escolhida: null, termo: e.termo, escolha: e, modelo: e.ref || null }, lista)) if (!ignorada(item, o) && !r.some(x => mesma(x, o))) r.push({ ...o, e: n }); });
+  return r;
+}
 /** Uma busca por produto indicado pela IA, um de cada vez. O Google Shopping entra só no primeiro, para gastar uma busca por item como sempre. */
 async function buscarEscolhas(item, chaves, op) {
   const { escolhas, ...base } = item, ok = new Set(), erros = {}, faltou = [], vistos = new Set(), ofertas = []; let google = 0;
@@ -359,7 +365,7 @@ export function consolidar(item, antes, res, hoje) {
 
   const m = lista[0] || null, esc = item.escolhida ? lista.find(o => mesma(o, item.escolhida)) : null;
   const patch = {
-    precoEm: hoje, melhor: m ? { preco: m.preco, loja: m.loja, link: m.link, titulo: m.titulo, em: m.em, fonte: m.fonte } : null,
+    precoEm: hoje, melhor: m ? { preco: m.preco, loja: m.loja, link: m.link, titulo: m.titulo, em: m.em, fonte: m.fonte, ...(m.e != null ? { e: m.e } : {}) } : null,
   };
   if (esc) patch.escolhida = { ...item.escolhida, preco: esc.preco, em: esc.em, link: esc.link };
   const velho = item.melhor?.preco;
