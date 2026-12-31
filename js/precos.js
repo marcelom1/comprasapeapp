@@ -110,13 +110,46 @@ const hostDe = u => { try { return new URL(u).hostname; } catch { return ''; } }
 /** Tira as que não servem, as repetidas e os preços muito abaixo do normal (quase sempre peça ou erro). */
 export function filtrar(item, lista) {
   const vistos = new Set();
-  let r = lista.filter(o => ofertaServe(item, o)).filter(o => {
+  let r = lista.filter(o => mesma(o, item.modelo) ? o.preco > 0 && /^https:\/\//.test(o.link || '') : !ignorada(item, o) && ofertaServe(item, o) && !(item.modelo && outraMedida(item.modelo.titulo, o.titulo))).filter(o => {
     const k = o.fonte + '|' + (o.id || o.link); if (vistos.has(k)) return false; vistos.add(k); return true;
   }).sort((a, b) => a.preco - b.preco);
-  if (r.length >= 5) { const meio = r[Math.floor(r.length / 2)].preco; r = r.filter(o => o.preco >= meio * 0.35 || mesma(o, item.escolhida)); }
+  if (r.length >= 5) { const meio = r[Math.floor(r.length / 2)].preco; r = r.filter(o => o.preco >= meio * 0.35 || mesma(o, item.escolhida) || mesma(o, item.modelo)); }
   return r;
 }
 export const mesma = (o, e) => !!(o && e && o.fonte === e.fonte && String(o.id) === String(e.id));
+
+// ---------------- anúncio de referência e anúncios ignorados ----------------
+/** A pessoa mandou ignorar? O Google às vezes troca o código do anúncio, então o mesmo título na mesma loja também conta. */
+export const ignorada = (item, o) => !!item.ignoradas?.some(x => mesma(o, x) || (x.loja === o.loja && semAcento(x.titulo) === semAcento(o.titulo)));
+export const semIgnoradas = (item, l) => (l || []).filter(o => !ignorada(item, o));
+/** Título de anúncio => o que digitar nas lojas: sem propaganda e repetição, começando pelo tipo do produto. */
+export function termoDoTitulo(titulo, nome = '') {
+  const vistos = new Set(), tipo = raiz(palavras(nome)[0] || '');
+  let l = String(titulo || '').replace(/\([^)]*\)/g, ' ').replace(/(\d),(\d)/g, '$1.$2').split(/[^\p{L}\p{N}.]+/u).map(p => p.replace(/^\.+|\.+$/g, '').replace(/(\d)\.(\d)/g, '$1,$2')).filter(Boolean)
+    .filter(p => { const s = semAcento(p); if (/^(novo|nova|original|promocao|oferta|lancamento|envio|imediato|frete|gratis|barato|top|super|garantia|pronta|entrega|ref|cod)$/.test(s) || vistos.has(s) && !VAZIAS.has(s)) return false; vistos.add(s); return true; });
+  const k = tipo ? l.findIndex(p => raiz(semAcento(p)) === tipo) : -1; if (k > 0) l = [...l.slice(k), ...l.slice(0, k)];   // "Mor Varal de Chão" => "Varal de Chão Mor"
+  let n = 0; l = l.filter(p => VAZIAS.has(semAcento(p)) ? n < 7 : ++n <= 7);
+  while (l.length && VAZIAS.has(semAcento(l.at(-1)))) l.pop();
+  return l.join(' ').slice(0, 120);
+}
+/** O item como a busca deve ver: com referência, valem o nome e a foto do anúncio que a pessoa escolheu. */
+export function comReferencia(item) {
+  const m = item.modelo; if (!m) return item;
+  return { ...item, termo: m.termo, escolhida: item.escolhida || m, ...(m.img ? { mini: m.img, temFoto: false } : {}) };
+}
+const UNIDADES = [['l', /^(l|lts?|litros?)$/], ['ml', /^ml$/], ['w', /^(w|watts?)$/], ['bocas', /^bocas?$/], ['portas', /^portas?$/], ['gavetas', /^gavetas?$/], ['lugares', /^lugares?$/], ['fios', /^fios$/], ['pol', /^(pol|polegadas?)$/], ['un', /^(pecas?|pcs?|unidades?|un)$/]];
+/** Medidas escritas no título: "Panela 4,5L 1500W" => { ml: [4500], w: [1500] }. */
+function medidas(titulo) {
+  const s = semAcento(titulo), r = {};
+  for (const m of s.matchAll(/(\d+(?:[.,]\d+)?)\s*([a-z]+)\b/g)) { let u = UNIDADES.find(([, re]) => re.test(m[2]))?.[0], n = +m[1].replace(',', '.'); if (!u) continue; if (u === 'l') { u = 'ml'; n *= 1000; } (r[u] ||= []).push(n); }
+  for (const m of s.matchAll(/(\d+(?:[.,]\d+)?(?:\s*(?:cm|m)?\s*x\s*\d+(?:[.,]\d+)?)+)/g)) r.dim = [...(r.dim || []), ...m[1].match(/\d+(?:[.,]\d+)?/g).map(x => +x.replace(',', '.')).map(x => x < 4 ? x * 100 : x)];
+  return r;
+}
+/** Os dois títulos dizem medidas que não batem (4 bocas e 5 bocas)? Quando um deles não diz, não dá para recusar. */
+export function outraMedida(a, b) {
+  const x = medidas(a), y = medidas(b);
+  return Object.keys(x).some(u => y[u] && !x[u].some(n => y[u].some(k => Math.abs(n - k) <= Math.max(n, k) * .03)));
+}
 
 // ---------------- fontes ----------------
 const lerJson = r => { try { return JSON.parse(r.texto); } catch { return {}; } };
@@ -234,7 +267,7 @@ export async function buscarOfertas(item, chaves, { http, fontes, diretas = fals
   }))).filter(Boolean);
   if (deLinks.length) ok.push('link');
   // a mesma oferta pode vir da loja e do Google: fica a da loja
-  const achadas = filtrar(item, listas.flat()), chave = o => semAcento(o.loja).split(',')[0].trim() + '|' + Math.round(o.preco), deLoja = new Set(achadas.filter(o => ehDireta(o.fonte)).map(chave));
+  const achadas = filtrar(item, listas.flat()), chave = o => semAcento(o.loja).split(',')[0].trim() + '|' + Math.round(o.preco), deLoja = new Set([...achadas, ...listas.flat().filter(o => ignorada(item, o))].filter(o => ehDireta(o.fonte)).map(chave));
   return { ofertas: [...deLinks, ...achadas.filter(o => o.fonte !== 'google' || !deLoja.has(chave(o)))].sort((a, b) => a.preco - b.preco), ok, erros, faltou, google };
 }
 
@@ -249,9 +282,9 @@ export async function lerOferta(url, chaves, http) {
     if (!o) throw new ErroFonte('está sem estoque'); return o;
   } catch (e) { throw new Error(`${ml ? 'O Mercado Livre' : 'O site ' + siteDe(url)} ${e instanceof ErroFonte ? e.message : 'não respondeu. Confira a internet e tente de novo'}.`); }
 }
-/** A IA confere o que veio das buscas, nunca o link que a pessoa escolheu. */
-export async function conferirCom(f, ofertas) {
-  const links = ofertas.filter(o => o.fonte === 'link'), resto = ofertas.filter(o => o.fonte !== 'link');
+/** A IA confere o que veio das buscas, nunca o link nem a referência que a pessoa escolheu. */
+export async function conferirCom(f, ofertas, modelo = null) {
+  const dela = o => o.fonte === 'link' || mesma(o, modelo), links = ofertas.filter(dela), resto = ofertas.filter(o => !dela(o));
   return [...links, ...await f(resto)].sort((a, b) => a.preco - b.preco);
 }
 
@@ -270,7 +303,7 @@ export const marcaFoto = (item, foto) => foto ? resumo([foto, item.nome, item.te
 export async function compararCom(item, res, antes, foto, f) {
   const fotoV = marcaFoto(item, foto); if (!fotoV) return { ...res, fotoV: null, notas: {} };
   const velhas = antes?.fotoV === fotoV ? antes.notas || {} : {}, chave = o => resumo(o.fonte + '|' + o.id), daLoja = res.ofertas.filter(o => o.fonte !== 'link'), notas = {};
-  for (const o of daLoja) if (velhas[chave(o)] != null) notas[chave(o)] = velhas[chave(o)];
+  for (const o of daLoja) if (item.modelo?.img && mesma(o, item.modelo)) notas[chave(o)] = 2; else if (velhas[chave(o)] != null) notas[chave(o)] = velhas[chave(o)];
   const novas = daLoja.filter(o => notas[chave(o)] == null && /^https:\/\//.test(o.img || '')).slice(0, 48);
   if (f && novas.length) (await f(foto, novas).catch(() => [])).forEach((n, i) => { if (novas[i] && [0, 1, 2].includes(n)) notas[chave(novas[i])] = n; });
   return { ...res, fotoV, notas, ofertas: ordenar(res.ofertas.map(o => o.fonte !== 'link' && notas[chave(o)] != null ? { ...o, foto: notas[chave(o)] } : o)) };
@@ -293,12 +326,13 @@ const dias = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a +
  */
 export function consolidar(item, antes, res, hoje) {
   const respondeu = new Set(res.ok);
-  const novas = res.ofertas.map(o => ({ ...o, em: hoje }));
+  const novas = semIgnoradas(item, res.ofertas).map(o => ({ ...o, em: hoje }));
   // fonte que não respondeu desta vez: mantém o que ela tinha, enquanto não ficar velho
-  const mantidas = (antes?.lista || []).filter(o => (!respondeu.has(o.fonte) || res.faltou?.includes(o.id)) && (o.fonte !== 'link' || item.links?.includes(o.id)) && o.em && dias(o.em, hoje) <= DIAS_VALIDADE)
+  const mantidas = semIgnoradas(item, antes?.lista).filter(o => (!respondeu.has(o.fonte) || res.faltou?.includes(o.id)) && (o.fonte !== 'link' || item.links?.includes(o.id)) && o.em && dias(o.em, hoje) <= DIAS_VALIDADE)
     .map(({ foto, ...o }) => foto != null && res.fotoV && antes.fotoV === res.fotoV ? { ...o, foto } : o);
   const todas = ordenar([...novas, ...mantidas]), lista = todas.slice(0, 24), acomp = item.escolhida && todas.find(o => mesma(o, item.escolhida));
-  if (acomp && !lista.includes(acomp)) lista[23] = acomp;                 // a que a pessoa acompanha nunca sai da lista
+  if (acomp && !lista.includes(acomp)) lista[23] = acomp;                 // a que a pessoa acompanha nunca sai da lista, nem a de referência
+  const ref = item.modelo && todas.find(o => mesma(o, item.modelo)); if (ref && !lista.includes(ref)) lista[22] = ref;
   const oferta = { lista, em: respondeu.size ? hoje : (antes?.em || null), erros: res.erros || {}, fotoV: res.fotoV || null, notas: { ...(res.fotoV && antes?.fotoV === res.fotoV ? Object.fromEntries(Object.entries(antes.notas || {}).slice(0, 200)) : {}), ...res.notas } };
   if (!respondeu.size) return { oferta, item: null, ponto: null, aviso: null };
 

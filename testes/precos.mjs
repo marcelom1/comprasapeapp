@@ -2,11 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { porEmbalagem, vezes, buscaPreco, outroNome, temModelo, avisoVale, numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, compararCom, fontesProntas, resumirErros } from '../js/precos.js';
+import { termoDoTitulo, outraMedida, comReferencia, ignorada, porEmbalagem, vezes, buscaPreco, outroNome, temModelo, avisoVale, numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, compararCom, fontesProntas, resumirErros } from '../js/precos.js';
 import { DIRETAS, acharLink, lerLink, lerPagina, ofertaVtex, ondeProcurar, robotsPermite } from '../js/lojas.js';
 import { BASICO, contaMudanca, etapaDe, jaCoberto, oQueConferir, textoLista, assinatura, paresDe, repetidosParaDecidir } from '../js/plano.js';
 import { TIPOS, COMODOS } from '../js/config.js';
-import { extrairJson, compararFoto, perguntar, separarItens, acharRepetidos } from '../js/ia.js';
+import { conferirOfertas, extrairJson, compararFoto, perguntar, separarItens, acharRepetidos } from '../js/ia.js';
 import { passar, abrirBanco, paraFs, deFs, semanaPar } from '../robo/robo.mjs';
 
 const of = (titulo, preco, x = {}) => ({ fonte: 'google', id: titulo, titulo, preco, loja: 'Magalu', link: 'https://www.magazineluiza.com.br/x', ...x });
@@ -317,4 +317,28 @@ test('kits: conta as unidades do anúncio, e não confunde com medida', () => {
   for (const [t, n] of [['Kit 10 Cabides de Veludo', 10], ['Jogo de Copos Long Drink 300ml 6 peças', 6], ['Conjunto com 6 Pratos Rasos', 6], ['Panos de Prato c/ 5', 5], ['Lâmpada LED 9W 6500K', 1], ['Copo com 300 ml', 1], ['Kit 2,5 m extensão', 1], ['Travesseiro 50x70', 1], ['Toalha de Banho 70 cm x 1,40 m', 1], ['Cabide 50 unidades', 50], ['Jogo de Copos 300ml', 1], ['Fogão com 4 bocas', 1], ['Toalha 500 g/m2', 1], ['', 1]]) assert.equal(porEmbalagem(t), n, t);
   const v = (nome, qtd, titulo) => vezes({ nome, qtd, melhor: { titulo } });
   assert.equal(v('Cabides', 30, 'Kit 10 Cabides'), 3); assert.equal(v('Copos', 6, 'Jogo de Copos 6 peças'), 1); assert.equal(v('Copos', 7, 'Jogo de Copos 6 peças'), 2); assert.equal(v('Copos', 6, 'Copo avulso'), 6); assert.equal(v('Jogo de lençol de casal', 2, 'Jogo de lençol casal 4 peças'), 2); assert.equal(vezes({ nome: 'x', qtd: 3 }), 3); assert.equal(vezes({ nome: 'x' }), 1);
+});
+test('referência: o título vira busca, e medidas diferentes ficam de fora', () => {
+  assert.equal(termoDoTitulo('Mor Varal De Chão Dobrável (Frete Grátis) Novo 6009', 'Varal de chão'), 'Varal De Chão Dobrável 6009 Mor');
+  assert.equal(termoDoTitulo('Panela Elétrica 4.5 Litros 110V', 'Panela'), 'Panela Elétrica 4,5 Litros 110V'); assert.equal(termoDoTitulo('', 'x'), '');
+  for (const [a, b, r] of [['Fogão 4 bocas', 'Fogão 5 bocas inox', true], ['Panela 4,5L', 'Panela 4.5 litros', false], ['Copo 500ml', 'Copo 0,5L', false], ['Colchão 138x188', 'Colchão queen 158x198', true], ['Varal', 'Varal 1,5m', false], ['Tapete 1,5x2m', 'Tapete 150x200', false]]) assert.equal(outraMedida(a, b), r, a + ' / ' + b);
+});
+test('ignorar e referência valem na busca, na gravação e no que sobrou das lojas fora do ar', async () => {
+  const o = (id, titulo, preco, fonte = 'ml') => ({ fonte, id, titulo, preco, loja: fonte === 'ml' ? 'Mercado Livre' : 'Loja G', link: 'https://l.com.br/' + id, img: 'https://i.com.br/' + id });
+  const l = [o('a', 'Fogão 4 bocas', 400), o('b', 'Fogão 5 bocas', 500), o('c', 'Fogão 4 bocas inox', 450), o('d', 'Fogareiro a gás', 90)];
+  const item = { id: 'i', nome: 'Fogão', ignoradas: [{ fonte: 'google', id: 'velho', titulo: 'Fogão 4 Bocas', loja: 'Loja G' }, { fonte: 'ml', id: 'a', titulo: 'x', loja: 'y' }] };
+  assert.ok(ignorada(item, o('novo', 'fogao 4 bocas', 1, 'google')), 'o Google trocou o código'); assert.ok(!ignorada(item, l[2]));
+  assert.deepEqual(filtrar(item, l).map(x => x.id), ['c', 'b']);
+  const g = consolidar(item, { lista: [{ ...l[0], em: '2027-01-03' }, { ...l[2], em: '2027-01-03' }] }, { ok: ['google'], erros: {}, ofertas: [] }, '2027-01-04'); assert.deepEqual(g.oferta.lista.map(x => x.id), ['c']); assert.equal(g.item.melhor.preco, 450); assert.ok(!('ignoradas' in g.item), 'não regrava o que a pessoa decide');
+  // com referência
+  const com = { ...item, ignoradas: [], temFoto: true, mini: 'data:x', modelo: { ...l[2], termo: 'fogão 4 bocas inox', em: '2027-01-04' } }, b = comReferencia(com);
+  assert.equal(b.termo, 'fogão 4 bocas inox'); assert.equal(b.mini, l[2].img); assert.equal(b.temFoto, false); assert.equal(b.escolhida.id, 'c'); assert.equal(comReferencia(item), item);
+  assert.deepEqual(filtrar(b, l).map(x => x.id), ['a', 'c'], 'tira o de 5 bocas');
+  assert.deepEqual((await conferirCom(async () => [], filtrar(b, l), b.modelo)).map(x => x.id), ['c'], 'a IA não tira a referência');
+  const v = await compararCom(b, { ok: ['ml'], erros: {}, ofertas: filtrar(b, l) }, null, b.mini, async (_, n) => n.map(() => 0)); assert.deepEqual(v.ofertas.map(x => [x.id, x.foto]), [['c', 2], ['a', 0]]);
+  const h = consolidar(com, null, v, '2027-01-04'); assert.equal(h.item.melhor.preco, 450); assert.ok(!('escolhida' in h.item), 'referência não é a oferta acompanhada');
+});
+test('a IA recebe a referência e o que já foi recusado', async () => {
+  const real = globalThis.fetch; let corpo = ''; globalThis.fetch = async (u, op) => { corpo = op.body; return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: '{"servem":[1]}' }] } }] }) }; };
+  try { const l = [{ titulo: 'A', preco: 1 }, { titulo: 'B', preco: 2 }]; assert.deepEqual((await conferirOfertas('k', { nome: 'Varal', modelo: { titulo: 'Varal Slim' }, ignoradas: [{ titulo: 'Varal de teto' }] }, l)).map(x => x.titulo), ['B']); assert.match(corpo, /Varal Slim/); assert.match(corpo, /Varal de teto/); } finally { globalThis.fetch = real; }
 });

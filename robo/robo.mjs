@@ -3,7 +3,7 @@
 // As chaves das lojas ele lê do banco (config/chaves), onde o app as salvou. Sem dependências: só o Node.
 // Os registros do GitHub não mostram nomes de itens, preços nem chaves.
 import { createSign } from 'node:crypto';
-import { buscaPreco, buscarOfertas, consolidar, conferirCom, compararCom, diferente, fontesProntas, resumirErros, FONTES } from '../js/precos.js';
+import { buscaPreco, buscarOfertas, consolidar, conferirCom, compararCom, comReferencia, diferente, fontesProntas, resumirErros, FONTES } from '../js/precos.js';
 import { conferirOfertas, compararFoto } from '../js/ia.js';
 
 const MAX_GOOGLE = 110;      // buscas do Google Shopping por passada: com lista grande, passa a cada 15 dias para caber no plano grátis
@@ -57,16 +57,17 @@ export async function passar(banco, { hoje, espera = 1200, rede = http, conferir
   const comGoogle = prontas.includes('google') && (itens.length <= TODA_SEMANA || semanaPar(hoje));
   const outras = prontas.filter(f => f !== 'google'), respondeu = new Set(), porLoja = {};
   let comFoto = 0, notas = 0, fora = 0, feitos = 0, quedas = 0, google = 0, semResposta = 0; const erros = {};
-  for (const [n, item] of itens.entries()) {
+  for (const [n, original] of itens.entries()) {
+    const item = comReferencia(original);                // com anúncio de referência, a busca é por produtos iguais a ele
     const fontes = prontas.filter(f => f !== 'google' || ((comGoogle || (outras.some(o => erros[o]) && !outras.some(o => respondeu.has(o)))) && google < MAX_GOOGLE));   // se as outras lojas falham, o Google cobre
     try {
       let res = await buscarOfertas(item, chaves, { http: rede, fontes, diretas: true, segunda: google < COM_SEGUNDA }); google += res.google;
       Object.assign(erros, res.erros); res.ok.forEach(f => respondeu.add(f)); for (const o of res.ofertas) porLoja[o.fonte] = (porLoja[o.fonte] || 0) + 1;
-      if (chaves.gemini && res.ofertas.length) res.ofertas = await conferirCom(l => conferir(chaves.gemini, item, l), res.ofertas).catch(() => res.ofertas);
+      if (chaves.gemini && res.ofertas.length) res.ofertas = await conferirCom(l => conferir(chaves.gemini, item, l), res.ofertas, item.modelo).catch(() => res.ofertas);
       const antes = await banco.ler('ofertas', item.id), foto = (item.temFoto && (await banco.ler('fotos', item.id))?.img) || item.mini || null;
       res = await compararCom(item, res, antes, foto, chaves.gemini ? (ft, l) => comparar(chaves.gemini, item, ft, l, baixar) : null);
       if (foto) { comFoto++; notas += res.ofertas.filter(o => o.foto != null).length; fora += res.ofertas.filter(diferente).length; }
-      const g = consolidar(item, antes, res, hoje);
+      const g = consolidar(original, antes, res, hoje);
       if (!g.item) semResposta++;
       else {
         // "existente": se a pessoa apagou o item no meio da passada, não ressuscita

@@ -190,3 +190,10 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var
 @media (min-width:640px){.planta{grid-auto-rows:104px}.acoesfoto{grid-template-columns:auto auto 1fr}}
 @keyframes girar{to{transform:rotate(1turn)}}
 @media (prefers-reduced-motion:no-preference){.gira{animation:girar .9s linear infinite}.comodo{transition:background .3s}}
+
+/* anúncio de referência e ignorados */
+.ref .oferta{border-bottom:0;padding:10px 0}
+.ignorados ul{list-style:none;margin:0;padding:0}
+.ignorados li{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1.5px solid var(--traco);font-size:15px;line-height:1.35}
+.ignorados li .nota{display:block}
+.ignorados li button{flex:none}

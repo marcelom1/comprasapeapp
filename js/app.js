@@ -85,7 +85,7 @@ async function procurar(item, fontes, segunda) {
   if (!podeBuscar()) throw new Error(window.Android ? 'Atualize o app em Ajustes, ou cadastre as chaves das lojas.' : 'A busca de preços funciona no app Android.');
   const r = await P.buscarOfertas(item, chaves(), { http, fontes, diretas: diretas(), segunda });
   if (!r.ok.length) throw new Error('Nenhuma loja respondeu. ' + P.resumirErros(r.erros).join('. ') + '.');
-  if (chaveIA()) r.ofertas = await P.conferirCom(l => IA.conferirOfertas(chaveIA(), item, l), r.ofertas).catch(() => r.ofertas);
+  if (chaveIA()) r.ofertas = await P.conferirCom(l => IA.conferirOfertas(chaveIA(), item, l), r.ofertas, item.modelo).catch(() => r.ofertas);
   return r;
 }
 /** Baixa a foto de um anúncio pela parte nativa (app 1.0.5 em diante). */
@@ -100,9 +100,10 @@ async function atualizarItem(id, segunda, fontes) {
   try { return await buscarItem(id, segunda, fontes); } finally { tarefa(id, null); }
 }
 async function buscarItem(id, segunda, fontes) {
-  const item = S.dados.itens[id], achou = await procurar(item, fontes, segunda), antes = await S.ler('ofertas', id), res = await comparar(item, achou, antes);
-  if (!S.dados.itens[id]) return { ...res, achou: 0 };      // apagado durante a busca
-  const g = P.consolidar(item, antes, res, hoje());
+  const busca = S.dados.itens[id]?.modelo?.termo, item = P.comReferencia(S.dados.itens[id]), achou = await procurar(item, fontes, segunda), res = await comparar(item, achou, await S.ler('ofertas', id));
+  const agora = S.dados.itens[id]; if (!agora) return { ...res, achou: 0 };      // apagado durante a busca
+  if (agora.modelo?.termo !== busca) return buscarItem(id, segunda, fontes);      // trocou a referência no meio: estes resultados não valem mais
+  const g = P.consolidar(agora, await S.ler('ofertas', id), res, hoje());
   S.salvar('ofertas', id, g.oferta, true);
   if (g.item) S.salvar('itens', id, g.item);
   if (g.ponto) S.salvar('historico', id, { pontos: { [hoje()]: g.ponto } });
@@ -331,7 +332,7 @@ function abrirBasico() {
     buscarSemPreco();
   };
 }
-const mini = i => imgBoa(i.mini) ? `<img class="mini" src="${esc(i.mini)}" alt="">` : `<span class="mini" aria-hidden="true">${esc((i.nome || '?')[0].toUpperCase())}</span>`;
+const mini = i => imgBoa(i.mini || i.modelo?.img) ? `<img class="mini" src="${esc(i.mini || i.modelo.img)}" alt="" referrerpolicy="no-referrer">` : `<span class="mini" aria-hidden="true">${esc((i.nome || '?')[0].toUpperCase())}</span>`;
 function linhaItem(i) {
   const v = tenho(i) ? null : comprado(i) ? gastoCom(i) || null : unitario(i), dif = !comprado(i) && i.anterior && i.melhor ? (i.melhor.preco - i.anterior) / i.anterior : 0;
   const det = naFila(i.id) ? 'Buscando o preço' : tenho(i) ? 'Já temos' : comprado(i) ? `Comprado${i.compradoEm ? ' em ' + dataBR(i.compradoEm) : ''}` : i.melhor ? i.escolhida?.loja || i.melhor.loja : i.alvo ? 'Seu preço máximo' : semResposta.has(i.id) ? 'As lojas não responderam' : i.precoEm ? 'Nenhuma oferta encontrada' : 'Sem preço ainda';
@@ -485,7 +486,7 @@ function abrirItem(id) {
   let of = null, hist = null, foto = null, todas = false;
   const corpo = () => {
     const i = S.dados.itens[id]; if (!i) return '';
-    const m = i.escolhida || i.melhor, dif = i.anterior && i.melhor ? i.melhor.preco - i.anterior : 0, dfs = (of?.lista || []).filter(o => P.diferente(o) && !P.mesma(o, i.escolhida)), l = (of?.lista || []).filter(o => !dfs.includes(o)), img = imgBoa(foto) || imgBoa(i.mini);
+    const m = i.escolhida || i.melhor, dif = i.anterior && i.melhor ? i.melhor.preco - i.anterior : 0, vale = P.semIgnoradas(i, of?.lista), dfs = vale.filter(o => P.diferente(o) && !P.mesma(o, i.escolhida)), l = vale.filter(o => !dfs.includes(o)), dqual = i.modelo?.img ? 'da referência' : 'da foto', img = imgBoa(foto) || imgBoa(i.mini);
     const erros = P.resumirErros(of?.erros);
     return `${img ? `<img class="fotog" ${foto ? '' : 'style="max-height:170px"'} src="${esc(img)}" alt="${esc(i.nome)}">` : ''}
       <div class="melhor num">${tenho(i) ? '<span>Vocês já têm este item</span>' : comprado(i) ? `<span>Comprado${i.compradoEm ? ' em ' + dataBR(i.compradoEm) : ''}</span>${i.pago != null ? `<strong>${reais(i.pago, i.pago % 1)}</strong>` : ''}`
@@ -494,9 +495,10 @@ function abrirItem(id) {
       <div class="linha">${comprado(i) ? `<button data-a="desfazer" data-id="${esc(id)}">Voltar para a lista</button>` : `<button class="pri" data-a="buscar" data-id="${esc(id)}" ${tarefas.has(id) ? 'disabled' : ''}>${tarefas.has(id) ? 'Buscando nas lojas' : 'Buscar preços'}</button><button data-a="comprei" data-id="${esc(id)}">Comprei</button><button data-a="jaTemos" data-id="${esc(id)}">Já temos</button>`}<button class="limpo" data-a="editar" data-id="${esc(id)}">Editar</button></div>
       <dl class="dados"><dt>Cômodo</dt><dd>${esc(nomeDe(comodos(), i.comodo))}</dd><dt>Tipo</dt><dd>${esc(nomeDe(tipos(), i.tipo))}</dd>${i.qtd > 1 ? `<dt>Quantidade</dt><dd>${i.qtd}</dd>${!comprado(i) && custo(i) ? `<dt>Total</dt><dd class="num">${reais(custo(i))}${P.vezes(i) < i.qtd ? `, ${P.vezes(i)} ${P.vezes(i) === 1 ? 'pacote' : 'pacotes'} com ${P.porEmbalagem((i.escolhida || i.melhor).titulo)}` : ''}</dd>` : ''}` : ''}${i.alvo ? `<dt>Preço máximo</dt><dd class="num">${reais(i.alvo)}</dd>` : ''}<dt>Etapa</dt><dd>${ETAPAS[etapaDe(i) - 1].nome}</dd>${i.acompanhar === false && !comprado(i) ? '<dt>Preço</dt><dd>Fora da atualização semanal</dd>' : ''}${i.obs ? `<dt>Detalhes</dt><dd>${esc(i.obs)}</dd>` : ''}</dl>
       ${comprado(i) ? '' : conferirHtml(i)}
+      ${comprado(i) ? '' : referenciaHtml(i, of)}
       ${historico(i, hist)}
-      ${l.length || dfs.length || erros.length || !comprado(i) ? `<section><h2>Nas lojas</h2>${comprado(i) ? '' : `<div class="linha" style="margin:6px 0 10px"><button class="peq" data-a="link" data-id="${esc(id)}">Acompanhar pelo link</button></div>`}${erros.length ? `<p class="nota">${esc(erros.join('. '))}.</p>` : ''}${l.length || dfs.length ? '<p class="nota">Frete, cupom e desconto no Pix podem mudar o valor na loja.</p>' : ''}${dfs.length && !l.length ? '<p class="nota">Desta vez nenhuma oferta parecida com a foto.</p>' : ''}
-        <div>${(todas ? l : l.slice(0, 6)).map(o => ofertaHtml(o, i)).join('')}</div>${l.length > 6 && !todas ? `<button class="limpo" data-a="todas">Ver todas as ${l.length}</button>` : ''}${dfs.length ? `<details ${l.length ? '' : 'open'}><summary>Diferentes da foto (${dfs.length}), a partir de ${preco(dfs[0].preco)}</summary><div>${dfs.map(o => ofertaHtml(o, i)).join('')}</div></details>` : ''}</section>` : ''}
+      ${l.length || dfs.length || erros.length || !comprado(i) ? `<section><h2>Nas lojas</h2>${comprado(i) ? '' : `<div class="linha" style="margin:6px 0 10px"><button class="peq" data-a="link" data-id="${esc(id)}">Acompanhar pelo link</button></div>`}${erros.length ? `<p class="nota">${esc(erros.join('. '))}.</p>` : ''}${l.length || dfs.length ? '<p class="nota">Frete, cupom e desconto no Pix podem mudar o valor na loja.</p>' : ''}${dfs.length && !l.length ? '<p class="nota">Desta vez nenhuma oferta parecida com a foto.</p>'.replace('com a foto', i.modelo?.img ? 'com a referência' : 'com a foto') : ''}
+        <div>${(todas ? l : l.slice(0, 6)).map(o => ofertaHtml(o, i)).join('')}</div>${l.length > 6 && !todas ? `<button class="limpo" data-a="todas">Ver todas as ${l.length}</button>` : ''}${dfs.length ? `<details ${l.length ? '' : 'open'}><summary>Diferentes ${dqual} (${dfs.length}), a partir de ${preco(dfs[0].preco)}</summary><div>${dfs.map(o => ofertaHtml(o, i)).join('')}</div></details>` : ''}${comprado(i) ? '' : ignoradasHtml(i)}</section>` : ''}
       ${comprado(i) ? '' : procurarHtml(i)}`;
   };
   const red = () => { if (!S.dados.itens[id]) return fecharFolha(); $('.corpo').innerHTML = corpo(); $('#folha h2').textContent = S.dados.itens[id].nome; const p = $('#folha .passar'), b = barraItem(id); if (p && p.outerHTML !== b) p.outerHTML = b; };
@@ -517,16 +519,46 @@ function procurarHtml(i) {
   const l = ondeProcurar(i); if (!l.length) return '';
   return `<section class="procurar"><h2>Procurar também em</h2><p class="nota">Abre a loja com a busca pronta. Se gostar de um produto, toque em Compartilhar e escolha Compras do Apê.</p><div class="linha">${l.map(x => `<a class="botao" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.nome)}</a>`).join('')}</div></section>`;
 }
+/** O anúncio que a pessoa escolheu para o app procurar outros iguais. */
+function referenciaHtml(i, of) {
+  const m = i.modelo; if (!m) return ''; const im = linkBom(m.img), o = of?.lista?.find(x => P.mesma(x, m));
+  return `<section class="ref"><h2>Procurando iguais a este</h2><article class="oferta">${im ? `<img src="${esc(im)}" alt="" referrerpolicy="no-referrer">` : '<span class="mini"></span>'}<span class="t">${esc(m.titulo)}</span><span class="v num"><b>${preco((o || m).preco)}</b><span class="nota">${esc(m.loja)}</span></span>
+    <span class="nota comfoto">Busca nas lojas: ${esc(m.termo)}</span><span class="linha"><button class="limpo peq" data-a="ajustarRef" data-id="${esc(i.id)}">Ajustar a busca</button><button class="limpo peq" data-a="tirarRef" data-id="${esc(i.id)}">Tirar a referência</button></span></article></section>`;
+}
+function ignoradasHtml(i) {
+  const l = i.ignoradas || []; if (!l.length) return '';
+  return `<details class="ignorados"><summary>Ignorados (${l.length})</summary><ul>${l.map((x, n) => `<li><span>${esc(x.titulo)}<span class="nota">${esc(x.loja)}</span></span><button class="peq" data-a="mostrarDeNovo" data-id="${esc(i.id)}" data-n="${n}">Mostrar de novo</button></li>`).reverse().join('')}</ul></details>`;
+}
+/** Refaz o melhor preço com o que sobrou na lista, sem ir às lojas. */
+async function refazerMelhor(id) {
+  const of = await S.ler('ofertas', id), i = S.dados.itens[id]; if (!of || !i) return;
+  const m = P.ordenar(P.semIgnoradas(i, of.lista))[0]; if (m && P.mesma(m, i.melhor) || m?.preco === i.melhor?.preco && m?.link === i.melhor?.link) return;
+  S.salvar('itens', id, { melhor: m ? resumoOferta(m, m.em || hoje()) : null, anterior: null });       // a diferença seria entre produtos, não uma queda
+  if (m && of.em === hoje()) S.salvar('historico', id, { pontos: { [hoje()]: { p: m.preco, l: m.loja } } });
+}
+async function usarReferencia(id, o) {
+  if (S.demo) return avisar('Na demonstração a busca nas lojas fica desligada.');
+  if (!podeBuscar()) return avisar(window.Android ? 'Atualize o app em Ajustes, ou cadastre as chaves das lojas.' : 'A busca de preços funciona no app Android.');
+  const i = S.dados.itens[id], troca = !P.mesma(o, i.modelo);
+  const r = await perguntar('Procurar iguais', `<p style="margin-bottom:12px">${esc(o.titulo)}</p><label>O que procurar nas lojas<input name="termo" maxlength="120" required value="${esc(troca ? P.termoDoTitulo(o.titulo, i.nome) : i.modelo.termo)}"></label><p class="nota" style="margin-top:10px">Tire o que não importa para vocês, como a marca, e deixe tamanho e material.${troca ? ' Os outros anúncios saem da lista, e o preço do item passa a ser o do mais barato entre os iguais.' : ''}${chaves().serpapi ? ' Usa 1 busca do Google.' : ''}</p>`, 'Procurar');
+  const termo = r?.termo.trim(), d = hoje(); if (!termo || !S.dados.itens[id]) return;
+  const { foto, ...ref } = o;
+  S.salvar('itens', id, { modelo: { fonte: o.fonte, id: o.id, titulo: o.titulo, loja: o.loja, link: o.link, preco: o.preco, img: linkBom(o.img), termo, em: troca ? d : i.modelo.em }, ...(troca ? { melhor: resumoOferta(o, o.em || d), escolhida: null, anterior: null, precoEm: d } : {}) });
+  if (troca) S.salvar('ofertas', id, { lista: [{ ...ref, em: o.em || d }], em: d, erros: {}, fotoV: null, notas: {} }, true);
+  if (tarefas.has(id)) return avisar('Já havia uma busca neste item. Ela recomeça com a referência.');
+  try { const n = (await atualizarItem(id)).achou - 1; avisar(n > 0 ? `${n} ${n === 1 ? 'anúncio parecido' : 'anúncios parecidos'} com a referência.` : 'Não achei outro igual. Em Ajustar a busca, tente com menos palavras.'); } catch (e) { avisar(e.message); }
+}
 function ofertaHtml(o, i) {
-  const minha = P.mesma(o, i?.escolhida), lk = linkBom(o.link), im = linkBom(o.img);
+  const minha = P.mesma(o, i?.escolhida), ref = P.mesma(o, i?.modelo), lk = linkBom(o.link), im = linkBom(o.img);
   return `<article class="oferta ${minha ? 'minha' : ''}">${im ? `<img src="${esc(im)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="mini"></span>'}<span class="t">${esc(o.titulo)}</span>
-    <span class="v num"><b>${preco(o.preco)}</b><span class="nota">${esc(o.loja)}${o.pix ? `, ${preco(o.pix)} no Pix` : ''}${o.frete === 'gratis' ? ', frete grátis' : ''}${o.em && o.em !== hoje() ? `, visto em ${dataBR(o.em)}` : ''}</span></span>${o.foto ? `<span class="nota comfoto">${o.foto === 2 ? 'Muito parecido' : 'Parecido'} com a foto</span>` : ''}
-    <span class="linha">${lk ? `<a class="peq" href="${esc(lk)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center">Abrir na loja</a>` : ''}${i && !comprado(i) ? `<button class="limpo peq" data-a="escolher" data-id="${esc(i.id)}" data-f="${esc(o.fonte)}" data-o="${esc(o.id)}">${minha ? 'Deixar de acompanhar' : 'Acompanhar esta'}</button>` : ''}</span></article>`;
+    <span class="v num"><b>${preco(o.preco)}</b><span class="nota">${esc(o.loja)}${o.pix ? `, ${preco(o.pix)} no Pix` : ''}${o.frete === 'gratis' ? ', frete grátis' : ''}${o.em && o.em !== hoje() ? `, visto em ${dataBR(o.em)}` : ''}</span></span>${ref ? '<span class="nota comfoto">Sua referência</span>' : o.foto ? `<span class="nota comfoto">${o.foto === 2 ? 'Muito parecido' : 'Parecido'} com a ${i?.modelo?.img ? 'referência' : 'foto'}</span>` : ''}
+    <span class="linha">${lk ? `<a class="peq" href="${esc(lk)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center">Abrir na loja</a>` : ''}${i && !comprado(i) ? `<button class="limpo peq" data-a="escolher" data-id="${esc(i.id)}" data-f="${esc(o.fonte)}" data-o="${esc(o.id)}">${minha ? 'Deixar de acompanhar' : 'Acompanhar esta'}</button>${ref ? '' : `<button class="limpo peq" data-a="iguais" data-id="${esc(i.id)}" data-f="${esc(o.fonte)}" data-o="${esc(o.id)}">Procurar iguais</button>${minha ? '' : `<button class="limpo peq" data-a="ignorar" data-id="${esc(i.id)}" data-f="${esc(o.fonte)}" data-o="${esc(o.id)}">Ignorar</button>`}`}` : ''}</span></article>`;
 }
 
 // ---- histórico: uma linha com o melhor preço de cada busca ----
 function historico(i, h) {
-  const p = Object.entries(h?.pontos || {}).map(([d, v]) => ({ d, p: v.p, l: v.l })).sort((a, b) => a.d.localeCompare(b.d)).slice(-60);
+  const p = Object.entries(h?.pontos || {}).filter(([d]) => !i.modelo || d >= i.modelo.em)       // antes da referência eram preços de outros produtos
+    .map(([d, v]) => ({ d, p: v.p, l: v.l })).sort((a, b) => a.d.localeCompare(b.d)).slice(-60);
   if (p.length < 2) return p.length ? '<p class="nota">O gráfico de preços aparece depois da segunda busca.</p>' : '';
   const vs = p.map(x => x.p), meta = i.alvo && i.alvo > Math.min(...vs) * .6 && i.alvo < Math.max(...vs) * 1.4 ? i.alvo : null;
   let lo = Math.min(...vs, meta ?? Infinity), hi = Math.max(...vs, meta ?? 0); const f = (hi - lo) * .15 || hi * .05; lo = Math.max(0, lo - f); hi += f;
@@ -561,7 +593,7 @@ function abrirForm(id) {
     ${le ? blocoFoto : ''}
     ${!id && chaveIA() ? '<div class="pilha" style="gap:8px"><label>Escreva do seu jeito<input name="livre" placeholder="geladeira inox até R$ 4.000" enterkeyhint="go"></label><button type="button" class="peq" data-a="entender" style="justify-self:start">Preencher com a IA</button></div>' : ''}
     <label>Nome<input name="nome" required maxlength="80" value="${esc(i.nome)}" placeholder="Sofá de 3 lugares"></label>
-    <label>O que procurar nas lojas<input name="termo" maxlength="120" value="${esc(i.termo)}" placeholder="Igual ao nome, se deixar vazio"></label>
+    <label>O que procurar nas lojas<input name="termo" maxlength="120" value="${esc(i.termo)}" placeholder="Igual ao nome, se deixar vazio">${i.modelo ? '<span class="nota">Hoje a busca usa o anúncio de referência. Mudar aqui tira a referência.</span>' : ''}</label>
     <div class="dois"><label>Cômodo<select name="comodo">${op(comodos(), i.comodo)}</select></label><label>Tipo<select name="tipo">${op(tipos(), i.tipo)}</select></label></div>
     <div class="dois"><label>Preço máximo<input name="alvo" inputmode="decimal" value="${i.alvo ? String(i.alvo).replace('.', ',') : ''}" placeholder="R$"></label><label>Quantidade<input name="qtd" type="number" min="1" max="99" value="${i.qtd || 1}"></label></div>
     <label>Etapa<select name="prioridade">${ETAPAS.map(e => `<option value="${e.id}" ${etapaDe(i) === e.id ? 'selected' : ''}>${e.nome}</option>`).join('')}</select></label>
@@ -593,7 +625,7 @@ function abrirForm(id) {
     S.salvar('itens', n, {
       nome, termo, comodo: f.comodo, tipo: f.tipo, alvo: P.numero(f.alvo), qtd: Math.max(1, parseInt(f.qtd) || 1), prioridade: +f.prioridade, acompanhar: f.acompanhar === 'on', obs: f.obs.trim(),
       ...(id ? {} : { status: 'falta', criado: Date.now(), por: S.quem() }), ...(nova ? { mini: quadrado(nova), temFoto: true, kb: kbDe(g) } : {}),
-      ...(mudou ? { melhor: null, escolhida: null, anterior: null, precoEm: null } : {}),   // outro produto: os preços antigos não valem mais
+      ...(mudou ? { melhor: null, escolhida: null, modelo: null, anterior: null, precoEm: null } : {}),   // outro produto: os preços antigos não valem mais
     });
     if (mudou) { S.apagar('ofertas', n); S.apagar('historico', n); }
     if (nova) S.salvar('fotos', n, { img: g }, true);
@@ -637,7 +669,7 @@ async function guardarLink(id, o, novo) {
   const lista = P.ordenar([com, ...(antes?.lista || []).filter(x => !P.mesma(x, o))]), m = lista[0];
   const links = o.fonte === 'link' ? [o.id, ...(i.links || []).filter(x => x !== o.id)].slice(0, 5) : i.links || [];
   S.salvar('ofertas', id, { lista: lista.slice(0, 24), em: antes?.em || d, erros: antes?.erros || {}, fotoV: antes?.fotoV || null, notas: antes?.notas || {} }, true);
-  S.salvar('itens', id, { links, escolhida: { ...resumoOferta(o, d), id: o.id, img: o.img || null }, melhor: resumoOferta(m, m.em || d), precoEm: i.precoEm || d });
+  S.salvar('itens', id, { links, ...(i.ignoradas?.length ? { ignoradas: i.ignoradas.filter(x => !P.mesma(o, x)) } : {}), escolhida: { ...resumoOferta(o, d), id: o.id, img: o.img || null }, melhor: resumoOferta(m, m.em || d), precoEm: i.precoEm || d });
   S.salvar('historico', id, { pontos: { [d]: { p: m.preco, l: m.loja, e: o.preco } } });
 }
 
@@ -735,10 +767,19 @@ const ACOES = {
   por: b => { filtro.por = b.dataset.v; filtro.valor = ''; telaLista(); }, st: b => { filtro.status = b.dataset.v; telaLista(); }, val: b => { filtro.valor = b.dataset.v; telaLista(); },
   link: b => pedirLink(b.dataset.id),
   abrir: b => { ordem = naTela(); abrirItem(b.dataset.id); }, vizinho: b => { const v = b.dataset.v; abrirItem(b.dataset.id); $(`#folha [data-v=${v}]:not(:disabled)`)?.focus({ preventScroll: true }); }, editar: b => abrirForm(b.dataset.id), todas: () => folha.todas(),
-  buscar: b => comEspera(b, 'Buscando nas lojas', async () => { const r = await atualizarItem(b.dataset.id, true); avisar(r.achou ? `${r.achou} ofertas encontradas.` : 'Nada encontrado. Tente mudar o que procurar, em Editar.'); }),
+  buscar: b => comEspera(b, 'Buscando nas lojas', async () => { const r = await atualizarItem(b.dataset.id, true); avisar(r.achou ? `${r.achou} ${r.achou === 1 ? 'oferta encontrada' : 'ofertas encontradas'}.` : 'Nada encontrado. Tente mudar o que procurar, em Editar.'); }),
   todos: () => atualizarTodos(), tentarFila: () => enfileirar([...semResposta.keys()].filter(id => S.dados.itens[id]).map(id => ({ id, google: false }))),
   comprei: async b => { const i = S.dados.itens[b.dataset.id], v = unitario(i); const r = await perguntar('Quanto você pagou?', `<label>Valor total${i.qtd > 1 ? ` das ${i.qtd} unidades` : ''}<input name="v" inputmode="decimal" value="${v ? custo(i).toFixed(2).replace('.', ',') : ''}"></label>`, 'Comprei'); if (r) { S.salvar('itens', i.id, { status: 'comprado', pago: P.numero(r.v), compradoEm: hoje() }); avisar(`${i.nome} comprado.`); } },
   desfazer: b => S.salvar('itens', b.dataset.id, { status: 'falta', pago: null, compradoEm: null }),
+  iguais: async b => { const o = (await S.ler('ofertas', b.dataset.id))?.lista.find(x => P.mesma(x, { fonte: b.dataset.f, id: b.dataset.o })); if (o) await usarReferencia(b.dataset.id, o); },
+  ajustarRef: b => usarReferencia(b.dataset.id, S.dados.itens[b.dataset.id].modelo),
+  tirarRef: b => { const id = b.dataset.id; S.salvar('itens', id, { modelo: null }); avisar('Referência retirada. Buscando pelo nome do item.'); if (podeBuscar()) enfileirar([{ id, google: false }]); },
+  ignorar: async b => {
+    const id = b.dataset.id, o = (await S.ler('ofertas', id))?.lista.find(x => P.mesma(x, { fonte: b.dataset.f, id: b.dataset.o })), i = S.dados.itens[id]; if (!o || !i || P.ignorada(i, o)) return;
+    S.salvar('itens', id, { ignoradas: [...(i.ignoradas || []), { fonte: o.fonte, id: o.id, titulo: o.titulo, loja: o.loja }].slice(-60), ...(o.fonte === 'link' ? { links: (i.links || []).filter(x => x !== o.id) } : {}) });
+    await refazerMelhor(id); avisar('Anúncio ignorado. Ele fica em Ignorados, no fim da lista.');
+  },
+  mostrarDeNovo: async b => { const id = b.dataset.id, n = +b.dataset.n; S.salvar('itens', id, { ignoradas: S.dados.itens[id].ignoradas.filter((_, k) => k !== n) }); await refazerMelhor(id); },
   escolher: async b => { const i = S.dados.itens[b.dataset.id], alvo = { fonte: b.dataset.f, id: b.dataset.o }; if (P.mesma(alvo, i.escolhida)) { S.salvar('itens', i.id, { escolhida: null, ...(alvo.fonte === 'link' ? { links: (i.links || []).filter(x => x !== alvo.id) } : {}) }); return; } const o = (await S.ler('ofertas', i.id))?.lista.find(x => P.mesma(x, alvo)); if (o) { S.salvar('itens', i.id, { escolhida: { ...resumoOferta(o, o.em || hoje()), id: o.id, img: o.img || null } }); avisar('O robô vai acompanhar o preço desta oferta.'); } },
   fotoItem: b => folha.foto(!!b.dataset.c), lerItemDeNovo: () => folha.deNovo(),
   entender: b => comEspera(b, 'Entendendo', async () => { const f = $('#fi'), t = f.livre.value.trim(); if (!t) return f.livre.focus(); const r = await IA.entenderPedido(chaveIA(), t, comodos(), tipos()); for (const k of ['nome', 'termo', 'comodo', 'tipo', 'qtd']) if (r[k]) f[k].value = r[k]; if (r.alvo) f.alvo.value = String(r.alvo).replace('.', ','); }),
