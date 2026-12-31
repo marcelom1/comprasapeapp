@@ -3,7 +3,7 @@
 // As chaves das lojas ele lê do banco (config/chaves), onde o app as salvou. Sem dependências: só o Node.
 // Os registros do GitHub não mostram nomes de itens, preços nem chaves.
 import { createSign } from 'node:crypto';
-import { buscarOfertas, consolidar, conferirCom, fontesProntas, resumirErros } from '../js/precos.js';
+import { buscarOfertas, consolidar, conferirCom, fontesProntas, resumirErros, FONTES } from '../js/precos.js';
 import { conferirOfertas } from '../js/ia.js';
 
 const MAX_GOOGLE = 110;      // buscas do Google Shopping por passada: com lista grande, passa a cada 15 dias para caber no plano grátis
@@ -48,14 +48,14 @@ export async function passar(banco, { hoje, espera = 1200, rede = http, conferir
   const fim = async r => { await banco.gravar([{ col: 'config', id: 'robo', dados: { ultima: new Date().toISOString(), itens: 0, quedas: 0, erro: null, ...r } }]); return r; };
   const itens = (await banco.listar('itens')).filter(i => i.status !== 'comprado').sort((a, b) => (a.prioridade || 2) - (b.prioridade || 2));
   const comGoogle = prontas.includes('google') && (itens.length <= TODA_SEMANA || semanaPar(hoje));
-  const outras = prontas.filter(f => f !== 'google'), respondeu = new Set();
+  const outras = prontas.filter(f => f !== 'google'), respondeu = new Set(), porLoja = {};
   let feitos = 0, quedas = 0, google = 0, semResposta = 0; const erros = {};
   for (const [n, item] of itens.entries()) {
     const fontes = prontas.filter(f => f !== 'google' || ((comGoogle || (outras.some(o => erros[o]) && !outras.some(o => respondeu.has(o)))) && google < MAX_GOOGLE));   // se as outras lojas falham, o Google cobre
     if (fontes.includes('google')) google++;
     try {
       const res = await buscarOfertas(item, chaves, { http: rede, fontes, diretas: true });
-      Object.assign(erros, res.erros); res.ok.forEach(f => respondeu.add(f));
+      Object.assign(erros, res.erros); res.ok.forEach(f => respondeu.add(f)); for (const o of res.ofertas) porLoja[o.fonte] = (porLoja[o.fonte] || 0) + 1;
       if (chaves.gemini && res.ofertas.length) res.ofertas = await conferirCom(l => conferir(chaves.gemini, item, l), res.ofertas).catch(() => res.ofertas);
       const g = consolidar(item, await banco.ler('ofertas', item.id), res, hoje);
       if (!g.item) semResposta++;
@@ -75,6 +75,7 @@ export async function passar(banco, { hoje, espera = 1200, rede = http, conferir
   // o endereço dos links é da pessoa: vai para o app, nunca para o registro
   const lista = resumirErros(erros), semLink = resumirErros({ ...erros, link: erros.link && 'um link não respondeu' });
   log(`${feitos} de ${itens.length} itens atualizados, quedas de preço: ${quedas}, sem resposta: ${semResposta}. ${semLink.join('. ')}`);
+  log('Ofertas aproveitadas: ' + (prontas.filter(f => respondeu.has(f)).map(f => `${FONTES[f]} ${porLoja[f] || 0}`).join(', ') || 'nenhuma'));
   return fim({ itens: feitos, quedas, erro: lista.length ? lista.join('. ') + '.' : null });
 }
 
