@@ -149,11 +149,11 @@ function telaInicio() {
       <span>${d.length ? `${f} de ${d.length}` : 'Vazio'}${r && F !== 'p' ? `<br>${passou ? `<span class="subiu">${reais(r)} por comprar, passa do orçamento</span>` : `${reais(r)} por comprar`}` : r ? `<br>${reais(r)}` : ''}</span></button>`;
   }).join('');
   const rob = S.dados.config.robo, velho = falta.length && (() => { const d = falta.map(i => i.precoEm).filter(Boolean).sort().at(-1); return d && diasDesde(d) > 8 ? diasDesde(d) : 0; })();
-  const quedas = Object.values(S.dados.avisos).filter(a => S.dados.itens[a.item] && !comprado(S.dados.itens[a.item])).sort((a, b) => b.em.localeCompare(a.em)).slice(0, 6);
+  const quedas = Object.values(S.dados.avisos).filter(a => S.dados.itens[a.item] && !comprado(S.dados.itens[a.item]) && P.avisoVale(a, S.dados.itens[a.item], hoje())).sort((a, b) => b.em.localeCompare(a.em)).slice(0, 6);
   $('#t-inicio').innerHTML = `<div class="resumo"><h2>${titulo}</h2>${sub ? `<p>${sub}</p>` : ''}</div>
     <div class="planta">${planta}</div>
     ${velho ? `<div class="bloco"><div class="faixa"><p>Os preços têm ${velho} dias.${rob?.erro ? ' ' + esc(rob.erro) : ''}</p><button class="peq" data-a="todos">Atualizar agora</button></div></div>` : ''}
-    ${quedas.length ? `<div class="bloco"><h2>Preços que caíram</h2><div>${quedas.map(a => { const i = S.dados.itens[a.item]; return `<button class="item" data-a="abrir" data-id="${esc(i.id)}">${mini(i)}<span><span class="nome">${esc(i.nome)}</span><span class="det">${esc(a.loja)}, em ${dataBR(a.em)}${a.alvo ? '. Chegou no seu preço' : ''}</span></span><span class="preco num">${preco(a.para)}<small class="desceu">era ${preco(a.de)}</small></span></button>`; }).join('')}</div></div>` : ''}
+    ${quedas.length ? `<div class="bloco"><h2>Preços que caíram</h2><div>${quedas.map(a => { const i = S.dados.itens[a.item]; return `<button class="item" data-a="abrir" data-id="${esc(i.id)}">${mini(i)}<span><span class="nome">${esc(i.nome)}</span><span class="det">${esc(i.melhor.loja)}, em ${dataBR(a.em)}${a.alvo ? '. Chegou no seu preço' : ''}</span></span><span class="preco num">${preco(i.melhor.preco)}<small class="desceu">era ${preco(a.de)}</small></span></button>`; }).join('')}</div></div>` : ''}
     ${!l.length ? `<div class="bloco"><div class="linha"><button class="pri" data-a="novo">Adicionar item</button><button data-a="ir" data-t="fotos">Começar por uma foto</button></div></div>` : ''}`;
 }
 const mini = i => imgBoa(i.mini) ? `<img class="mini" src="${esc(i.mini)}" alt="">` : `<span class="mini" aria-hidden="true">${esc((i.nome || '?')[0].toUpperCase())}</span>`;

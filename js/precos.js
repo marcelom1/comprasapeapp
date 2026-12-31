@@ -32,7 +32,7 @@ export function fontesProntas(c = {}, { diretas = false } = {}) {
 // ---------------- texto ----------------
 const VAZIAS = new Set('de da do das dos com sem para por em no na e ou a o as os um uma ate tipo cor novo nova'.split(' '));
 export const palavras = s => (semAcento(s).match(/[a-z0-9]+/g) || []).filter(p => !VAZIAS.has(p) && (p.length > 1 || /\d/.test(p)));
-const raiz = p => p.length > 4 ? p.replace(/(oes|aes)$/, 'ao').replace(/s$/, '') : p;
+const raiz = p => /^refrigerador(es)?$/.test(p) ? 'geladeira' : p.length > 4 ? p.replace(/(oes|aes)$/, 'ao').replace(/s$/, '') : p;
 
 /** "R$ 1.299,90", "1299.90" ou 1299.9 => 1299.9 */
 export function numero(v) {
@@ -246,6 +246,8 @@ export function resumirErros(erros) {
 }
 
 // ---------------- o que gravar ----------------
+/** O aviso de queda só vale enquanto o preço de hoje continua baixo, e por 30 dias. A regra é a mesma que cria o aviso. */
+export const avisoVale = (aviso, item, hoje) => { const p = item?.melhor?.preco; return p > 0 && dias(aviso.em, hoje) <= 30 && (p <= aviso.de * 0.95 || !!(aviso.alvo && item.alvo && p <= item.alvo && p < aviso.de)); };
 const dias = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 864e5);
 
 /**

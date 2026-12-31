@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, compararCom, fontesProntas, resumirErros } from '../js/precos.js';
+import { avisoVale, numero, ofertaServe, filtrar, buscarOfertas, consolidar, conferirCom, compararCom, fontesProntas, resumirErros } from '../js/precos.js';
 import { DIRETAS, acharLink, lerLink, lerPagina, ofertaVtex, ondeProcurar, robotsPermite } from '../js/lojas.js';
 import { extrairJson, compararFoto } from '../js/ia.js';
 import { passar, abrirBanco, paraFs, deFs, semanaPar } from '../robo/robo.mjs';
@@ -217,4 +217,16 @@ test('foto: monta o pedido com as imagens e entende as notas', async () => {
     assert.deepEqual(n, [2, null, 0, null]); assert.equal(pedidos.length, 1); assert.equal(pedidos[0].contents[0].parts.filter(p => p.inline_data).length, 4);
     assert.ok(!/R\$/.test(JSON.stringify(pedidos)), 'a IA não vê preço'); assert.deepEqual(await compararFoto('k', {}, null, [{ img: 'https://x.com.br' }], async () => null), [null]);
   } finally { globalThis.fetch = antes; }
+});
+
+test('geladeira e refrigerador são a mesma coisa, mas peça continua fora', () => {
+  const o = titulo => ({ titulo, preco: 3000, link: 'https://l.com.br/x' }), serve = (nome, t) => ofertaServe({ nome }, o(t));
+  assert.ok(serve('Geladeira frost free', 'Refrigerador Consul Frost Free 340L')); assert.ok(serve('Refrigerador inox', 'Geladeira Inox 400L')); assert.ok(serve('Geladeira', 'Refrigeradores Brastemp 2 portas'));
+  assert.ok(!serve('Geladeira', 'Borracha para Refrigerador Consul')); assert.ok(!serve('Geladeira', 'Fogão 4 bocas'));
+});
+test('aviso de queda some quando o preço volta a subir ou fica velho', () => {
+  const a = { de: 100, para: 80, em: '2027-01-04' }, i = (preco, alvo) => ({ melhor: { preco }, alvo });
+  assert.ok(avisoVale(a, i(80), '2027-01-11')); assert.ok(avisoVale(a, i(90), '2027-01-11'), 'subiu um pouco, ainda é queda');
+  assert.ok(!avisoVale(a, i(98), '2027-01-11')); assert.ok(!avisoVale(a, i(120), '2027-01-11')); assert.ok(!avisoVale(a, i(80), '2027-02-10')); assert.ok(!avisoVale(a, { melhor: null }, '2027-01-11'));
+  assert.ok(avisoVale({ ...a, alvo: true }, i(98, 99), '2027-01-11'), 'chegou no preço máximo'); assert.ok(!avisoVale({ ...a, alvo: true }, i(99.5, 99), '2027-01-11'));
 });
